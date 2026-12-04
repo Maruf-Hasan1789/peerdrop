@@ -36,8 +36,6 @@ type chunkedFile struct {
 	done           bool   // all chunks written and the file closed
 }
 
-var incomingFiles = make(map[string]*chunkedFile)
-
 type PeerSession struct {
 	ID     string
 	ctx    context.Context
@@ -70,10 +68,14 @@ type PeerSession struct {
 	mu                     sync.Mutex
 	activeTransfers        map[string]context.CancelFunc
 
-	rootPaths             map[string]string
 	rootEntries           map[string]*pb.RootEntry
 	rootReceivingProgress map[string]*RootProgress
-	rootSendingProgress   map[string]*RootProgress
+	rootSendingProgress   map[string]*RootProgress // guarded by mu
+
+	// incoming holds the files of every offer on this connection, keyed by
+	// transfer|root|file.
+	incoming   map[string]*chunkedFile
+	incomingMu sync.Mutex
 
 	// rootDirs maps a folder root ID to the directory it is being saved in.
 	rootDirs map[string]string
@@ -116,11 +118,11 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		handlers:               make(map[pb.MessageType]func(msg *pb.Message, payload []byte, downloadPath string)),
 		lastSeen:               time.Now(),
 		fileSendingPermissions: make(map[string]chan *pb.Control),
-		rootPaths:              make(map[string]string),
 		rootEntries:            make(map[string]*pb.RootEntry),
 		rootReceivingProgress:  make(map[string]*RootProgress),
 		rootSendingProgress:    make(map[string]*RootProgress),
 		rootDirs:               make(map[string]string),
+		incoming:               make(map[string]*chunkedFile),
 		created:                make(map[string][]string),
 		allowedRoots:           make(map[string]bool),
 		transferRoots:          make(map[string][]string),
@@ -274,7 +276,7 @@ type FileResult struct {
 
 func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	permCh := p.waitForPermission(transferId)
-	rootEntries := p.getRootEntriesFromFilePaths(filePaths)
+	rootEntries, rootPaths := getRootEntriesFromFilePaths(filePaths)
 
 	for _, rootEntry := range rootEntries {
 		files := rootEntry.GetFiles()
@@ -308,8 +310,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 			//startingTime := time.Now()
 			for _, rootEntry := range rootEntries {
 				//wg.Add(1)
-				rootPath := p.rootPaths[rootEntry.GetId()]
-				//log.Printf("Here rootPath %v\n", rootPath)
+				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
 			//wg.Wait()
@@ -337,7 +338,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 					continue
 				}
 				//wg.Add(1)
-				rootPath := p.rootPaths[rootEntry.GetId()]
+				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
 
@@ -427,8 +428,8 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 
 	rootId := rootEntry.GetId()
 
+	p.mu.Lock()
 	rootSendProgress, ok := p.rootSendingProgress[rootId]
-
 	if !ok {
 		rootSendProgress = &RootProgress{
 			RootID:           rootId,
@@ -436,9 +437,11 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 			TransferredBytes: 0,
 			LastEmit:         time.Now(),
 		}
-		p.mu.Lock()
 		p.rootSendingProgress[rootId] = rootSendProgress
-		p.mu.Unlock()
+	}
+	p.mu.Unlock()
+
+	if !ok {
 		if p.onTransferStart != nil {
 			p.onTransferStart(peerId, transferId, rootId, rootEntry.Name)
 		}
@@ -557,7 +560,9 @@ func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, 
 func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath string) {
 	chunk := msg.Payload.(*pb.Message_Chunk).Chunk
 	incomingFileId := getIncomingFileId(msg.GetId(), chunk.GetRootId(), chunk.GetFileId())
-	f, ok := incomingFiles[incomingFileId]
+	p.incomingMu.Lock()
+	f, ok := p.incoming[incomingFileId]
+	p.incomingMu.Unlock()
 
 	if !ok {
 		p.protocolError(protocolErrorf("chunk for file %q that was not offered", chunk.GetFileId()))
@@ -738,13 +743,14 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 	chunkSize := int64(handshake.GetChunkSize())
 
 	rootIDs := make([]string, 0, len(roots))
+	p.incomingMu.Lock()
 	for _, rootEntry := range roots {
 		p.rootEntries[rootEntry.GetId()] = rootEntry
 		rootIDs = append(rootIDs, rootEntry.GetId())
 
 		for _, file := range rootEntry.Files {
 			incomingFileId := getIncomingFileId(msg.GetId(), rootEntry.GetId(), file.GetId())
-			incomingFiles[incomingFileId] = &chunkedFile{
+			p.incoming[incomingFileId] = &chunkedFile{
 				totalChunks:    (file.GetSize() + chunkSize - 1) / chunkSize,
 				chunkSize:      int(chunkSize),
 				fileMeta:       file,
@@ -756,6 +762,8 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 			}
 		}
 	}
+
+	p.incomingMu.Unlock()
 
 	p.allowMu.Lock()
 	p.transferRoots[msg.GetId()] = rootIDs
@@ -822,8 +830,11 @@ func (p *PeerSession) waitForPermission(transferId string) <-chan *pb.Control {
 	return ch
 }
 
-func (p *PeerSession) getRootEntriesFromFilePaths(paths []string) []*pb.RootEntry {
+// getRootEntriesFromFilePaths builds the offer for paths and returns, per
+// root ID, the local path it was read from.
+func getRootEntriesFromFilePaths(paths []string) ([]*pb.RootEntry, map[string]string) {
 	var rootEntries []*pb.RootEntry
+	rootPaths := make(map[string]string, len(paths))
 	for _, path := range paths {
 		rootEntry, err := getRootEntryFromPath(path)
 		if err != nil {
@@ -831,11 +842,11 @@ func (p *PeerSession) getRootEntriesFromFilePaths(paths []string) []*pb.RootEntr
 			continue
 		}
 
-		p.rootPaths[rootEntry.GetId()] = path
+		rootPaths[rootEntry.GetId()] = path
 		rootEntries = append(rootEntries, rootEntry)
 	}
 
-	return rootEntries
+	return rootEntries, rootPaths
 }
 
 func getRootEntryFromPath(path string) (*pb.RootEntry, error) {

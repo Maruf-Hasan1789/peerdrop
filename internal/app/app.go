@@ -28,6 +28,10 @@ type App struct {
 	pendingPermissions map[string]pendingPermission
 	mu                 sync.Mutex
 	selfPeer           *discovery.Peer
+
+	// sessions holds the outgoing session for each peer ID.
+	sessions   map[string]*session.PeerSession
+	sessionsMu sync.Mutex
 }
 
 type pendingPermission struct {
@@ -45,6 +49,7 @@ func NewApp(d *discovery.Discovery, registry *transfer.Registry, selfPeer *disco
 		transferRegistry:   registry,
 		pendingPermissions: make(map[string]pendingPermission),
 		selfPeer:           selfPeer,
+		sessions:           make(map[string]*session.PeerSession),
 	}
 }
 
@@ -79,7 +84,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 
 	p.OnDisconnected(func(peer discovery.Peer) {
-		delete(peerSessions, p.ID)
+		a.removeSession(peer.ID, p)
 		log.Printf("Here in disconnect app.go line 74\n")
 		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
@@ -99,7 +104,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 			}
 		}
 
-		delete(peerSessions, p.ID)
+		a.removeSession(peer.ID, p)
 	})
 
 	p.OnTransferStart(func(peerId string, transferId string, rootId string, rootName string) {
@@ -149,7 +154,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 
 	p.OnTransferError(func(peerId string, transferId string, rootId string, rootName string, err error) {
 		log.Printf("Here on event handler on Transfer Error\n")
-		delete(peerSessions, peerId)
+		a.removeSession(peerId, p)
 
 		log.Printf("Emitting Events\n")
 
@@ -194,12 +199,28 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 }
 
-var peerSessions = make(map[string]*session.PeerSession)
-
 func (a *App) RegisterSession(peerSession *session.PeerSession) {
-	log.Printf("Here is register session\n")
-	peerSessions[peerSession.GetPeerInfo().ID] = peerSession
+	a.sessionsMu.Lock()
+	a.sessions[peerSession.GetPeerInfo().ID] = peerSession
+	a.sessionsMu.Unlock()
 	a.bindSession(peerSession)
+}
+
+func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	s, ok := a.sessions[peerId]
+	return s, ok
+}
+
+// removeSession forgets the session for peerId, but only if it is still s,
+// so a newer session to the same peer is never dropped by an old one.
+func (a *App) removeSession(peerId string, s *session.PeerSession) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	if a.sessions[peerId] == s {
+		delete(a.sessions, peerId)
+	}
 }
 
 func (a *App) ListPeers() []discovery.PeerDTO {
@@ -232,10 +253,9 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 	log.Printf("Here in send file to peer\n")
 	log.Printf("Enter App SendFileToPeer %v FilePath %v\n", peerId, filePaths)
 
-	selectedPeerSession, ok := peerSessions[peerId]
+	selectedPeerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer Session does not exist\n")
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
+		log.Printf("No session for peer %v yet, connecting\n", peerId)
 
 		peerInfo := a.discovery.GetPeerById(peerId)
 		if peerInfo == nil {
@@ -275,7 +295,7 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 
 	if err != nil {
 		_ = peerSession.Stop()
-		delete(peerSessions, peerId)
+		a.removeSession(peerId, peerSession)
 
 		//runtime.EventsEmit(a.ctx, "peer-disconnected", selectedPeerSession.)
 		log.Printf("Peer disconnected %v\n During sending", peerId)
@@ -493,13 +513,13 @@ func (a *App) ClearTransferHistory() {
 }
 
 func (a *App) DisconnectPeer(peerId string) {
-	peerSession, ok := peerSessions[peerId]
+	peerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
+		log.Printf("No session for peer %v\n", peerId)
 		return
 	}
 	_ = peerSession.Stop()
-	delete(peerSessions, peerId)
+	a.removeSession(peerId, peerSession)
 	log.Infof("Peer disconnected %v", peerId)
 	log.Printf("Peer List %v\n", a.ListPeers())
 }

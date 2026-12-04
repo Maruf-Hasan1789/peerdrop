@@ -72,7 +72,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 				"port":      peer.Port,
 			})
 
-			delete(peerSessions, peer.ID)
+			// Incoming sessions are not in a.sessions; nothing to remove.
 			err := peerSession.Stop()
 			if err != nil {
 				log.Printf("Error stopping peer: %v", err)
@@ -99,9 +99,9 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 			a.transferRegistry.AddTransferredFile(peerId, transferId, rootEntry.GetId(), rootEntry.Name, transfer.Pending, 0, rootEntry.Size, transfer.Incoming)
 			newFiles = append(newFiles, newFile)
-			registry := a.transferRegistry.GetTransferRegistryByRootId(rootEntry.GetId())
-
-			log.Printf("Transfer Registry: %v %v\n", (*registry).RootID, (*registry).Status)
+			if registry, ok := a.transferRegistry.GetTransferRegistryByRootId(rootEntry.GetId()); ok {
+				log.Printf("Transfer Registry: %v %v\n", registry.RootID, registry.Status)
+			}
 		}
 		peer := peerSession.GetPeerInfo()
 

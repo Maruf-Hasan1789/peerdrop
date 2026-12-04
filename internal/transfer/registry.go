@@ -71,20 +71,35 @@ func (r *Registry) RemoveFileRegistryUponCompletion(peerId string, rootId string
 	}
 }
 
-func (r *Registry) GetAllTransfersByPeerId(peerId string) []*Transfer {
+// GetAllTransfersByPeerId returns copies of the peer's transfers, so callers
+// can read them while the registry keeps changing.
+func (r *Registry) GetAllTransfersByPeerId(peerId string) []Transfer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.byPeer[peerId]
+	out := make([]Transfer, 0, len(r.byPeer[peerId]))
+	for _, t := range r.byPeer[peerId] {
+		out = append(out, *t)
+	}
+	return out
 }
 
+// UpdateTransferRegistryStatusByRootId sets a transfer's status. An unknown
+// root ID is ignored.
 func (r *Registry) UpdateTransferRegistryStatusByRootId(rootId string, status Status) {
-	registry := r.byRootId[rootId]
-	registry.Status = status
-	//log.Printf("RootID %v Registry Status %v\n", r.byRootId[rootId].RootID, r.byRootId[rootId].Status)
-}
-
-func (r *Registry) GetTransferRegistryByRootId(rootId string) *Transfer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.byRootId[rootId]
+	if t, ok := r.byRootId[rootId]; ok {
+		t.Status = status
+	}
+}
+
+// GetTransferRegistryByRootId returns a copy of the transfer for rootId.
+func (r *Registry) GetTransferRegistryByRootId(rootId string) (Transfer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.byRootId[rootId]
+	if !ok {
+		return Transfer{}, false
+	}
+	return *t, true
 }
