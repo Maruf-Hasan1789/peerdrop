@@ -96,7 +96,9 @@ func (a *App) bindSession(p *session.PeerSession) {
 				"port":      peer.Port,
 			})
 
-			err := p.Stop()
+			// Close, not Stop: this callback runs on the session's read loop,
+			// and Stop would wait for that loop to finish.
+			err := p.Close()
 
 			if err != nil {
 				log.Printf("Error stopping peer: %v", err)

@@ -73,7 +73,9 @@ func (a *App) HandleConnection(conn transport.Connection) {
 			})
 
 			// Incoming sessions are not in a.sessions; nothing to remove.
-			err := peerSession.Stop()
+			// Close, not Stop: this callback runs on the session's read loop,
+			// and Stop would wait for that loop to finish.
+			err := peerSession.Close()
 			if err != nil {
 				log.Printf("Error stopping peer: %v", err)
 				return
