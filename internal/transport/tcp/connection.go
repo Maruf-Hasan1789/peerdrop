@@ -2,11 +2,31 @@ package transport
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+)
+
+// Frame limits. A frame is: total length (4 bytes) | header length (4 bytes)
+// | header | payload, where total length covers everything after itself.
+const (
+	// maxHeaderBytes allows the file list of a folder with ~100k files.
+	maxHeaderBytes = 16 << 20
+	// maxFrameBytes bounds one frame: a header plus a chunk payload.
+	maxFrameBytes = 32 << 20
+	// maxHelloBytes bounds frames read before the peer has said hello.
+	maxHelloBytes = 64 << 10
+)
+
+var (
+	// ErrFrameTooLarge is returned when a peer announces a frame above the limit.
+	ErrFrameTooLarge = errors.New("frame too large")
+	// ErrMalformedFrame is returned when a frame's lengths are inconsistent.
+	ErrMalformedFrame = errors.New("malformed frame")
 )
 
 type connRole int
@@ -42,6 +62,9 @@ func (conn *tcpConnection) Send(header []byte, payload []byte) error {
 	payloadLen := len(payload)
 
 	totalLen := 4 + headerLen + payloadLen // headerLength + Header + payloadLength (needed for framing)
+	if headerLen > maxHeaderBytes || totalLen > maxFrameBytes {
+		return fmt.Errorf("%w: header %d bytes, frame %d bytes", ErrFrameTooLarge, headerLen, totalLen)
+	}
 
 	var prefix [8]byte
 	binary.BigEndian.PutUint32(prefix[:4], uint32(totalLen))
@@ -59,6 +82,13 @@ func (conn *tcpConnection) Send(header []byte, payload []byte) error {
 }
 
 func (conn *tcpConnection) Receive() ([]byte, []byte, error) {
+	return conn.receive(maxFrameBytes)
+}
+
+// receive reads one frame of at most maxTotal bytes. A frame that is too
+// large or internally inconsistent returns an error before any large
+// allocation; the caller should then close the connection.
+func (conn *tcpConnection) receive(maxTotal uint32) ([]byte, []byte, error) {
 	var totalLengthBuf [4]byte
 
 	if _, err := io.ReadFull(conn.conn, totalLengthBuf[:]); err != nil {
@@ -66,6 +96,12 @@ func (conn *tcpConnection) Receive() ([]byte, []byte, error) {
 	}
 
 	totalLength := binary.BigEndian.Uint32(totalLengthBuf[:])
+	if totalLength < 4 {
+		return nil, nil, fmt.Errorf("%w: length %d", ErrMalformedFrame, totalLength)
+	}
+	if totalLength > maxTotal {
+		return nil, nil, fmt.Errorf("%w: %d bytes (limit %d)", ErrFrameTooLarge, totalLength, maxTotal)
+	}
 
 	//we can use pre-allocated buffer pool here (need to read about it)
 	buf := make([]byte, totalLength)
@@ -74,6 +110,9 @@ func (conn *tcpConnection) Receive() ([]byte, []byte, error) {
 	}
 
 	headerLen := binary.BigEndian.Uint32(buf[:4])
+	if headerLen > totalLength-4 || headerLen > maxHeaderBytes {
+		return nil, nil, fmt.Errorf("%w: header %d bytes in a %d-byte frame", ErrMalformedFrame, headerLen, totalLength)
+	}
 	header := buf[4 : 4+headerLen]
 	payload := buf[4+headerLen:]
 
