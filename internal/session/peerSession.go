@@ -33,6 +33,7 @@ type chunkedFile struct {
 	lastEmit       time.Time
 	rootId         string
 	path           string // where the file is being saved
+	done           bool   // all chunks written and the file closed
 }
 
 var incomingFiles = make(map[string]*chunkedFile)
@@ -81,6 +82,16 @@ type PeerSession struct {
 	// created, so a failed transfer removes only those.
 	created   map[string][]string
 	createdMu sync.Mutex
+
+	// allowedRoots holds incoming roots the user accepted; chunks for any
+	// other root are refused. transferRoots lists each offer's root IDs.
+	allowedRoots  map[string]bool
+	transferRoots map[string][]string
+	allowMu       sync.Mutex
+
+	// emit sends an event to the UI. Tests replace it, because the Wails
+	// runtime exits the process when called outside the app.
+	emit func(ctx context.Context, name string, data ...interface{})
 }
 
 type RootProgress struct {
@@ -111,6 +122,9 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		rootSendingProgress:    make(map[string]*RootProgress),
 		rootDirs:               make(map[string]string),
 		created:                make(map[string][]string),
+		allowedRoots:           make(map[string]bool),
+		transferRoots:          make(map[string][]string),
+		emit:                   runtime.EventsEmit,
 	}
 
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = p.handleControl
@@ -546,8 +560,19 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	f, ok := incomingFiles[incomingFileId]
 
 	if !ok {
-		log.Printf("File was not mentioned in handshake\n")
+		p.protocolError(protocolErrorf("chunk for file %q that was not offered", chunk.GetFileId()))
 		return
+	}
+	if !p.isRootAllowed(f.rootId) {
+		p.protocolError(protocolErrorf("chunk for %q before it was accepted", f.fileMeta.GetPath()))
+		return
+	}
+	if err := f.validateChunk(chunk, len(payload)); err != nil {
+		p.protocolError(err)
+		return
+	}
+	if f.done || f.receivedChunks[int(chunk.GetIndex())] {
+		return // duplicate chunk: already written
 	}
 
 	if f.file == nil {
@@ -560,7 +585,9 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 		file, savedPath, err := p.createIncomingFile(rootEntry, f.fileMeta, downloadPath)
 		if err != nil {
-			log.Printf("Cannot save %q from root %q: %v\n", f.fileMeta.GetPath(), rootEntry.GetName(), err)
+			// Closing the connection fails the transfer on both sides
+			// instead of leaving it stuck.
+			p.protocolError(fmt.Errorf("cannot save %q from %q: %w", f.fileMeta.GetPath(), rootEntry.GetName(), err))
 			return
 		}
 
@@ -579,7 +606,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			}
 			p.rootReceivingProgress[rootEntry.GetId()] = rProgress
 
-			runtime.EventsEmit(p.ctx, "receiving-started", map[string]string{
+			p.emit(p.ctx, "receiving-started", map[string]string{
 				"id":            f.rootId,
 				"file":          p.rootEntries[f.rootId].GetName(),
 				"totalChunks":   strconv.FormatInt(rProgress.TotalBytes, 10),
@@ -594,18 +621,20 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	finalHash := hash.Sum(nil)
 	receivedChecksum := hex.EncodeToString(finalHash)
 	//log.Printf("Calculated CheckSum %v Received Checksum %v\n", receivedChecksum, chunk.GetChecksum())
-	if receivedChecksum == chunk.GetChecksum() && f.receivedChunks[int(chunk.GetIndex())] == false {
+	if receivedChecksum == chunk.GetChecksum() {
 		offset := chunk.GetOffset()
 		_, err := f.file.WriteAt(payload, offset)
 
 		if err != nil {
-			log.Printf("Error writing to file %v: %v", f.fileMeta.Path, err)
+			p.protocolError(fmt.Errorf("cannot write %q: %w", f.path, err))
 			return
 		}
 		f.receivedChunks[int(chunk.GetIndex())] = true
 		f.receivedCount++
 	} else {
-		log.Printf("Received CheckSum %v is not equal to calculated Checksum %v\n", receivedChecksum, chunk.GetChecksum())
+		// TCP already guarantees delivery, so a mismatch means a broken or
+		// hostile sender. Fail instead of silently stalling the transfer.
+		p.protocolError(protocolErrorf("checksum mismatch in chunk %d of %q", chunk.GetIndex(), f.fileMeta.GetPath()))
 		return
 	}
 
@@ -616,7 +645,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	rProgress.mu.Unlock()
 
 	if time.Since(rProgress.LastEmit) >= time.Second {
-		runtime.EventsEmit(p.ctx, "receiving-progress", map[string]string{
+		p.emit(p.ctx, "receiving-progress", map[string]string{
 			"id":            rProgress.RootID,
 			"file":          p.rootEntries[rProgress.RootID].Name,
 			"totalBytes":    strconv.FormatInt(rProgress.TotalBytes, 10),
@@ -671,7 +700,10 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			}
 		}
 
-		delete(incomingFiles, incomingFileId)
+		// Keep the entry, marked done, so a late duplicate chunk is ignored
+		// rather than treated as a chunk for an unknown file.
+		f.done = true
+		f.receivedChunks = nil
 	}
 }
 
@@ -693,18 +725,28 @@ func (p *PeerSession) handleDisconnect(err error) {
 }
 
 func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path string) {
-	//log.Printf("Handling Handshake %v\n", msg)
-	handshake := msg.GetPayload().(*pb.Message_Handshake).Handshake
+	handshake := msg.GetHandshake()
+	if err := validateHandshake(handshake); err != nil {
+		p.protocolError(err)
+		return
+	}
+	if msg.GetId() == "" {
+		p.protocolError(protocolErrorf("handshake without a transfer id"))
+		return
+	}
 	roots := handshake.GetRoots()
+	chunkSize := int64(handshake.GetChunkSize())
 
+	rootIDs := make([]string, 0, len(roots))
 	for _, rootEntry := range roots {
 		p.rootEntries[rootEntry.GetId()] = rootEntry
+		rootIDs = append(rootIDs, rootEntry.GetId())
 
 		for _, file := range rootEntry.Files {
 			incomingFileId := getIncomingFileId(msg.GetId(), rootEntry.GetId(), file.GetId())
 			incomingFiles[incomingFileId] = &chunkedFile{
-				totalChunks:    (file.Size + int64(handshake.GetChunkSize()-1)) / int64(handshake.GetChunkSize()),
-				chunkSize:      int(handshake.GetChunkSize()),
+				totalChunks:    (file.GetSize() + chunkSize - 1) / chunkSize,
+				chunkSize:      int(chunkSize),
 				fileMeta:       file,
 				receivedCount:  0,
 				receivedChunks: make(map[int]bool),
@@ -715,8 +757,53 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 		}
 	}
 
+	p.allowMu.Lock()
+	p.transferRoots[msg.GetId()] = rootIDs
+	p.allowMu.Unlock()
+
 	if p.onFileOffer != nil {
 		p.onFileOffer(p.peer.ID, msg.GetId(), roots, handshake.GetTotalSize())
+	}
+}
+
+// AllowRoots records which roots of an offer the user accepted. Call it
+// before telling the sender, so the first chunk is already allowed. With
+// all set, every root of the transfer is accepted.
+func (p *PeerSession) AllowRoots(transferId string, all bool, rootIds []string) {
+	p.allowMu.Lock()
+	defer p.allowMu.Unlock()
+	offered := p.transferRoots[transferId]
+	inOffer := make(map[string]bool, len(offered))
+	for _, id := range offered {
+		inOffer[id] = true
+	}
+	if all {
+		rootIds = offered
+	}
+	for _, id := range rootIds {
+		if inOffer[id] {
+			p.allowedRoots[id] = true
+		}
+	}
+	delete(p.transferRoots, transferId)
+}
+
+func (p *PeerSession) isRootAllowed(rootId string) bool {
+	p.allowMu.Lock()
+	defer p.allowMu.Unlock()
+	return p.allowedRoots[rootId]
+}
+
+// protocolError reports a fatal problem with the incoming stream and closes
+// the connection. The read loop then ends and the disconnect handlers clean
+// up any partial downloads.
+func (p *PeerSession) protocolError(err error) {
+	log.Printf("Closing connection to %v: %v\n", p.peer.Name, err)
+	if p.onError != nil {
+		p.onError(err)
+	}
+	if p.conn != nil {
+		_ = p.conn.Close()
 	}
 }
 

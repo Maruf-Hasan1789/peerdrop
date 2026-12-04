@@ -459,6 +459,21 @@ func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp F
 		log.Printf("Transfer Id %v not found\n", transferId)
 		return
 	}
+
+	// Let the session accept chunks only for what the user allowed, before
+	// the sender is told it may start.
+	switch filePermissionControl.Mode {
+	case pb.PermissionMode_PERMISSION_MODE_ALL:
+		p.session.AllowRoots(transferId, true, nil)
+	case pb.PermissionMode_PERMISSION_MODE_PARTIAL:
+		var allowed []string
+		for rootId, isAllowed := range permResp.Files {
+			if isAllowed {
+				allowed = append(allowed, rootId)
+			}
+		}
+		p.session.AllowRoots(transferId, false, allowed)
+	}
 	log.Printf("Permission Response %v\n", permissionResponse.GetPayload())
 
 	err := p.session.Send(permissionResponse, nil)
