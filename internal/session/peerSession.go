@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +32,7 @@ type chunkedFile struct {
 	status         string
 	lastEmit       time.Time
 	rootId         string
+	path           string // where the file is being saved
 }
 
 var incomingFiles = make(map[string]*chunkedFile)
@@ -73,6 +73,9 @@ type PeerSession struct {
 	rootEntries           map[string]*pb.RootEntry
 	rootReceivingProgress map[string]*RootProgress
 	rootSendingProgress   map[string]*RootProgress
+
+	// rootDirs maps a folder root ID to the directory it is being saved in.
+	rootDirs map[string]string
 }
 
 type RootProgress struct {
@@ -101,6 +104,7 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		rootEntries:            make(map[string]*pb.RootEntry),
 		rootReceivingProgress:  make(map[string]*RootProgress),
 		rootSendingProgress:    make(map[string]*RootProgress),
+		rootDirs:               make(map[string]string),
 	}
 
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = p.handleControl
@@ -479,29 +483,44 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 	return nil
 }
 
-func openFile(originalFileName string) (*os.File, error) {
-	//log.Printf("Opening file %v\n", originalFileName)
-	dir := filepath.Dir(originalFileName)
-	ext := filepath.Ext(originalFileName)
-	base := filepath.Base(originalFileName[:len(originalFileName)-len(ext)])
-
-	for i := 0; ; i++ {
-		name := base + ext
-		if i > 0 {
-			name = fmt.Sprintf("%s(%d)%s", base, i, ext)
-		}
-
-		newPath := filepath.Join(dir, name)
-		//log.Printf("Opening file %v\n", newPath)
-		file, err := os.OpenFile(newPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0644)
-
-		if err == nil {
-			log.Printf("Opened file %v\n", newPath)
-			return file, nil
-		}
-
-		log.Printf("Here error in opening file %v\n", err)
+// createIncomingFile creates the file an incoming chunk belongs to.
+// A single-file root is saved as downloadPath/<name>; a folder root as
+// downloadPath/<folder>/<path inside it>. Taken names get a " (n)" suffix.
+// It returns the open file and the path it was created at.
+func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, downloadPath string) (*os.File, string, error) {
+	rootName, err := SanitizeRootName(root.GetName())
+	if err != nil {
+		return nil, "", err
 	}
+	if err := os.MkdirAll(downloadPath, 0755); err != nil {
+		return nil, "", err
+	}
+
+	if root.GetType() != pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
+		return createUniqueFile(downloadPath, rootName)
+	}
+
+	rel, err := SanitizeRelPath(meta.GetPath())
+	if err != nil {
+		return nil, "", err
+	}
+
+	rootDir, ok := p.rootDirs[root.GetId()]
+	if !ok {
+		rootDir, err = createUniqueDir(downloadPath, rootName)
+		if err != nil {
+			return nil, "", err
+		}
+		p.rootDirs[root.GetId()] = rootDir
+	}
+	full, err := SafeJoin(rootDir, rel)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		return nil, "", err
+	}
+	return createUniqueFile(filepath.Dir(full), filepath.Base(full))
 }
 
 func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath string) {
@@ -514,19 +533,6 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 		return
 	}
 
-	fileName := f.fileMeta.Path
-	fileName = strings.ReplaceAll(fileName, "/", string(filepath.Separator))
-	fileName = strings.ReplaceAll(fileName, `\`, string(filepath.Separator))
-	fileName = strings.TrimPrefix(fileName, " ")
-	if fileName == "" {
-		log.Printf("File name is empty\n")
-		return
-	}
-	if filepath.IsAbs(fileName) {
-		log.Printf("Ignoring absolute file %v\n", fileName)
-		return
-	}
-
 	if f.file == nil {
 
 		rootEntry, ok := p.rootEntries[f.rootId]
@@ -535,40 +541,14 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			return
 		}
 
-		var filePath string
-		var baseDir string
-		var cleanPath string
-		if rootEntry.Type == pb.RootEntryType_ROOT_ENTRY_TYPE_FILE {
-			baseDir = filepath.Join(downloadPath, rootEntry.Name)
-		} else {
-			baseDir = downloadPath
-		}
-
-		baseDir = filepath.Clean(baseDir)
-
-		filePath = filepath.Join(baseDir, fileName)
-		cleanPath = filepath.Clean(filePath)
-
-		rel, err := filepath.Rel(baseDir, cleanPath)
-
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			log.Printf("Invalid path %v\n", cleanPath)
-			return
-		}
-
-		err = os.MkdirAll(filepath.Dir(cleanPath), 0755)
+		file, savedPath, err := p.createIncomingFile(rootEntry, f.fileMeta, downloadPath)
 		if err != nil {
-			log.Printf("Error creating directory: %v\n", err)
-			return
-		}
-
-		file, err := openFile(cleanPath)
-		if err != nil {
-			log.Printf("Error opening file %v\n", err)
+			log.Printf("Cannot save %q from root %q: %v\n", f.fileMeta.GetPath(), rootEntry.GetName(), err)
 			return
 		}
 
 		f.file = file
+		f.path = savedPath
 
 		rProgress, ok := p.rootReceivingProgress[rootEntry.GetId()]
 
@@ -665,7 +645,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 		_ = f.file.Close()
 
-		log.Printf("Large file received %v\n", fileName)
+		log.Printf("File received %v\n", f.path)
 
 		if rProgress.TotalBytes == rProgress.TransferredBytes {
 			for _, fn := range p.fileReceivedListeners {
