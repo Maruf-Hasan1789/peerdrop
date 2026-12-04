@@ -76,6 +76,11 @@ type PeerSession struct {
 
 	// rootDirs maps a folder root ID to the directory it is being saved in.
 	rootDirs map[string]string
+
+	// created lists, per incoming root, every file and folder this session
+	// created, so a failed transfer removes only those.
+	created   map[string][]string
+	createdMu sync.Mutex
 }
 
 type RootProgress struct {
@@ -105,6 +110,7 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		rootReceivingProgress:  make(map[string]*RootProgress),
 		rootSendingProgress:    make(map[string]*RootProgress),
 		rootDirs:               make(map[string]string),
+		created:                make(map[string][]string),
 	}
 
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = p.handleControl
@@ -497,7 +503,11 @@ func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, 
 	}
 
 	if root.GetType() != pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
-		return createUniqueFile(downloadPath, rootName)
+		f, path, err := createUniqueFile(downloadPath, rootName)
+		if err == nil {
+			p.trackCreated(root.GetId(), path)
+		}
+		return f, path, err
 	}
 
 	rel, err := SanitizeRelPath(meta.GetPath())
@@ -512,15 +522,22 @@ func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, 
 			return nil, "", err
 		}
 		p.rootDirs[root.GetId()] = rootDir
+		p.trackCreated(root.GetId(), rootDir)
 	}
 	full, err := SafeJoin(rootDir, rel)
 	if err != nil {
 		return nil, "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+	dirs, err := mkdirAllTracked(rootDir, filepath.Dir(full))
+	p.trackCreated(root.GetId(), dirs...)
+	if err != nil {
 		return nil, "", err
 	}
-	return createUniqueFile(filepath.Dir(full), filepath.Base(full))
+	f, path, err := createUniqueFile(filepath.Dir(full), filepath.Base(full))
+	if err == nil {
+		p.trackCreated(root.GetId(), path)
+	}
+	return f, path, err
 }
 
 func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath string) {
@@ -648,6 +665,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 		log.Printf("File received %v\n", f.path)
 
 		if rProgress.TotalBytes == rProgress.TransferredBytes {
+			p.forgetCreated(rProgress.RootID)
 			for _, fn := range p.fileReceivedListeners {
 				fn(p.peer.ID, rProgress.RootID, p.rootEntries[rProgress.RootID].Name)
 			}

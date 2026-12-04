@@ -1,9 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/domain"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
@@ -51,7 +48,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 			for _, t := range transferRegistry {
 				if t.PeerId == peer.ID && (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Incoming {
 					log.Printf("transfer %v has been cancelled\n", t)
-					cleanUpPartialDownload(a.settings.DownloadPath, t.RootName)
+					peerSession.DiscardIncomingRoot(t.RootID)
 					err := addNewTransferFileHistory(peer.UserName, t.RootName, "RECEIVED", "FAILED", t.RootID)
 					if err != nil {
 						log.Printf("Error adding file history: %v", err)
@@ -147,15 +144,4 @@ func (a *App) HandleConnection(conn transport.Connection) {
 	peerSession.Start(a.settings.DownloadPath)
 
 	<-peerSession.Done()
-}
-
-func cleanUpPartialDownload(downloadPath string, fileName string) {
-	log.Printf("Here in clean up partial download")
-	filePath := filepath.Join(downloadPath, fileName)
-	if _, err := os.Stat(filePath); err == nil {
-		err := os.RemoveAll(filePath)
-		if err != nil {
-			log.Printf("Error removing file %v: %v\n", filePath, err)
-		}
-	}
 }

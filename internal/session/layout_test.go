@@ -9,7 +9,7 @@ import (
 )
 
 func newTestReceiver() *PeerSession {
-	return &PeerSession{rootDirs: make(map[string]string)}
+	return &PeerSession{rootDirs: make(map[string]string), created: make(map[string][]string)}
 }
 
 func fileRoot(name string) *pb.RootEntry {
