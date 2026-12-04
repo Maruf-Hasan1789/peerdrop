@@ -1,0 +1,105 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+)
+
+func startServer(t *testing.T) (*Listener, *discovery.Peer, chan Connection, chan struct{}) {
+	t.Helper()
+	l, err := NewListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := &discovery.Peer{ID: "server", Name: "server", Port: l.GetPort(), Version: "1"}
+	got := make(chan Connection, 4)
+	stopped := make(chan struct{})
+	go func() {
+		l.Serve(context.Background(), self, func(c Connection) {
+			if c == nil {
+				t.Error("handle called with a nil connection")
+			}
+			got <- c
+		})
+		close(stopped)
+	}()
+	t.Cleanup(func() { l.Close() })
+	return l, self, got, stopped
+}
+
+func dialServer(t *testing.T, port int) (Connection, error) {
+	t.Helper()
+	server := discovery.Peer{ID: "server", Addresses: []net.IP{net.ParseIP("127.0.0.1")}, Port: port, Version: "1"}
+	client := &discovery.Peer{ID: "client", Name: "client", Version: "1"}
+	return (&Dialer{}).Dial(context.Background(), server, client)
+}
+
+func TestSilentClientDoesNotBlockOthers(t *testing.T) {
+	l, _, got, _ := startServer(t)
+
+	// A client that connects and never says hello.
+	silent, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", itoa(l.GetPort())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	time.Sleep(50 * time.Millisecond)
+
+	conn, err := dialServer(t, l.GetPort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	select {
+	case c := <-got:
+		if c.PeerInfo().ID != "client" {
+			t.Errorf("handled peer %q, want client", c.PeerInfo().ID)
+		}
+		c.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("a silent client blocked a real one")
+	}
+}
+
+func TestFailedHelloIsNotHandled(t *testing.T) {
+	l, _, got, _ := startServer(t)
+
+	bad, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", itoa(l.GetPort())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = bad.Write([]byte{0, 0, 0, 6, 0, 0, 0, 2, 0xff, 0xff}) // not a hello
+	bad.Close()
+
+	select {
+	case <-got:
+		t.Fatal("a failed hello was handed to the app")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestServeStopsWhenClosed(t *testing.T) {
+	l, _, _, stopped := startServer(t)
+	l.Close()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve kept running after Close")
+	}
+}
+
+func TestDialWithoutAddress(t *testing.T) {
+	_, err := (&Dialer{}).Dial(context.Background(), discovery.Peer{ID: "x"}, &discovery.Peer{})
+	if !errors.Is(err, ErrNoAddress) {
+		t.Fatalf("err = %v, want ErrNoAddress", err)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
