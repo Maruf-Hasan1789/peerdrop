@@ -38,7 +38,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 	peerSession.OnDisconnected(func(peer discovery.Peer) {
 		log.Printf("Here in handler go line 45\n")
-		log.Info("peer disconnected %v %v\n", peer.Name, peer.UserName)
+		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
 			//a.transferRegistry.PauseAllByPeerId(peer.ID)
 			log.Printf("Emitting Events\n")

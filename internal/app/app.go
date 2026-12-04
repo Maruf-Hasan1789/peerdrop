@@ -81,7 +81,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 	p.OnDisconnected(func(peer discovery.Peer) {
 		delete(peerSessions, p.ID)
 		log.Printf("Here in disconnect app.go line 74\n")
-		log.Info("peer disconnected %v %v\n", peer.Name, peer.UserName)
+		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
 			a.discovery.RemovePeerById(peer.ID)
 
@@ -500,6 +500,6 @@ func (a *App) DisconnectPeer(peerId string) {
 	}
 	_ = peerSession.Stop()
 	delete(peerSessions, peerId)
-	log.Info("Peer disconnected %v", peerId)
+	log.Infof("Peer disconnected %v", peerId)
 	log.Printf("Peer List %v\n", a.ListPeers())
 }
