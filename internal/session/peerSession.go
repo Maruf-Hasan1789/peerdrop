@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -437,15 +438,11 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 
 	defer f.Close()
 
-	fi, _ := f.Stat()
-
+	// Send exactly the size announced in the offer, even if the file has
+	// changed on disk since then.
+	size := fileMeta.GetSize()
 	chunkSize := p.config.ChunkSize
-
-	totalChunks := int((fi.Size() + int64(chunkSize) - 1) / int64(chunkSize))
-
-	log.Printf("total chunks %v\n", totalChunks)
-
-	buf := make([]byte, chunkSize)
+	totalChunks := (size + int64(chunkSize) - 1) / int64(chunkSize)
 
 	rootId := rootEntry.GetId()
 
@@ -467,27 +464,18 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 			p.onTransferStart(peerId, transferId, rootId, rootEntry.Name)
 		}
 	}
-	//log.Printf("Here total Chunks %v", totalChunks)
 	hash := sha256.New()
-	for i := 0; i < totalChunks; i++ {
-		n, err := f.Read(buf)
-
-		if err != nil && err != io.EOF {
-			p.reportTransferError(transferId, rootEntry, err)
-			return err
-		}
+	err = forEachChunk(f, size, chunkSize, func(index int64, offset int64, data []byte) error {
 		hash.Reset()
-		hash.Write(buf[:n])
-		checkSum := hash.Sum(nil)
-		//log.Printf("Check Sum %v\n", hex.EncodeToString(checkSum))
+		hash.Write(data)
 		chunk := &pb.Chunk{
 			FileId:   fileMeta.GetId(),
 			RootId:   rootEntry.GetId(),
-			Index:    int32(i),
+			Index:    int32(index),
 			Total:    int32(totalChunks),
-			Offset:   int64(i * chunkSize),
-			Size:     int64(n),
-			Checksum: hex.EncodeToString(checkSum),
+			Offset:   offset,
+			Size:     int64(len(data)),
+			Checksum: hex.EncodeToString(hash.Sum(nil)),
 		}
 
 		msg := &pb.Message{
@@ -499,13 +487,12 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 			},
 		}
 
-		if err := p.Send(msg, buf[:n]); err != nil {
-			p.reportTransferError(transferId, rootEntry, err)
+		if err := p.Send(msg, data); err != nil {
 			return err
 		}
 
 		rootSendProgress.mu.Lock()
-		rootSendProgress.TransferredBytes += int64(n)
+		rootSendProgress.TransferredBytes += int64(len(data))
 		rootSendProgress.mu.Unlock()
 
 		if time.Since(rootSendProgress.LastEmit) > time.Second {
@@ -515,6 +502,12 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 				p.onTransferProgress(peerId, transferId, rootId, rootEntry.Name, progress)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("Sending %v failed: %v\n", filePath, err)
+		p.reportTransferError(transferId, rootEntry, err)
+		return err
 	}
 
 	if rootSendProgress.TotalBytes == rootSendProgress.TransferredBytes {
@@ -523,6 +516,36 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 		}
 	}
 
+	return nil
+}
+
+// ErrFileChanged is returned when a file got shorter after it was offered.
+var ErrFileChanged = errors.New("file changed while sending")
+
+// forEachChunk reads exactly size bytes from r in chunks of chunkSize (the
+// last one may be shorter) and calls fn with each chunk's index, offset and
+// data. Short reads are retried with io.ReadFull, so offsets always match
+// what the receiver expects. If r ends early, it returns ErrFileChanged;
+// bytes beyond size are never read.
+func forEachChunk(r io.Reader, size int64, chunkSize int, fn func(index int64, offset int64, data []byte) error) error {
+	buf := make([]byte, chunkSize)
+	r = io.LimitReader(r, size)
+	for index, offset := int64(0), int64(0); offset < size; index++ {
+		n := int64(chunkSize)
+		if rest := size - offset; rest < n {
+			n = rest
+		}
+		if _, err := io.ReadFull(r, buf[:n]); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return fmt.Errorf("%w: ended at %d of %d bytes", ErrFileChanged, offset, size)
+			}
+			return err
+		}
+		if err := fn(index, offset, buf[:n]); err != nil {
+			return err
+		}
+		offset += n
+	}
 	return nil
 }
 
