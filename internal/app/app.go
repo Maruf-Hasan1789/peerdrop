@@ -81,7 +81,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 	p.OnDisconnected(func(peer discovery.Peer) {
 		delete(peerSessions, p.ID)
 		log.Printf("Here in disconnect app.go line 74\n")
-		log.Info("peer disconnected %v %v\n", peer.Name, peer.UserName)
+		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
 			a.discovery.RemovePeerById(peer.ID)
 
@@ -459,6 +459,21 @@ func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp F
 		log.Printf("Transfer Id %v not found\n", transferId)
 		return
 	}
+
+	// Let the session accept chunks only for what the user allowed, before
+	// the sender is told it may start.
+	switch filePermissionControl.Mode {
+	case pb.PermissionMode_PERMISSION_MODE_ALL:
+		p.session.AllowRoots(transferId, true, nil)
+	case pb.PermissionMode_PERMISSION_MODE_PARTIAL:
+		var allowed []string
+		for rootId, isAllowed := range permResp.Files {
+			if isAllowed {
+				allowed = append(allowed, rootId)
+			}
+		}
+		p.session.AllowRoots(transferId, false, allowed)
+	}
 	log.Printf("Permission Response %v\n", permissionResponse.GetPayload())
 
 	err := p.session.Send(permissionResponse, nil)
@@ -485,6 +500,6 @@ func (a *App) DisconnectPeer(peerId string) {
 	}
 	_ = peerSession.Stop()
 	delete(peerSessions, peerId)
-	log.Info("Peer disconnected %v", peerId)
+	log.Infof("Peer disconnected %v", peerId)
 	log.Printf("Peer List %v\n", a.ListPeers())
 }

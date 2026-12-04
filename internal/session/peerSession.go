@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +32,8 @@ type chunkedFile struct {
 	status         string
 	lastEmit       time.Time
 	rootId         string
+	path           string // where the file is being saved
+	done           bool   // all chunks written and the file closed
 }
 
 var incomingFiles = make(map[string]*chunkedFile)
@@ -73,6 +74,24 @@ type PeerSession struct {
 	rootEntries           map[string]*pb.RootEntry
 	rootReceivingProgress map[string]*RootProgress
 	rootSendingProgress   map[string]*RootProgress
+
+	// rootDirs maps a folder root ID to the directory it is being saved in.
+	rootDirs map[string]string
+
+	// created lists, per incoming root, every file and folder this session
+	// created, so a failed transfer removes only those.
+	created   map[string][]string
+	createdMu sync.Mutex
+
+	// allowedRoots holds incoming roots the user accepted; chunks for any
+	// other root are refused. transferRoots lists each offer's root IDs.
+	allowedRoots  map[string]bool
+	transferRoots map[string][]string
+	allowMu       sync.Mutex
+
+	// emit sends an event to the UI. Tests replace it, because the Wails
+	// runtime exits the process when called outside the app.
+	emit func(ctx context.Context, name string, data ...interface{})
 }
 
 type RootProgress struct {
@@ -101,6 +120,11 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		rootEntries:            make(map[string]*pb.RootEntry),
 		rootReceivingProgress:  make(map[string]*RootProgress),
 		rootSendingProgress:    make(map[string]*RootProgress),
+		rootDirs:               make(map[string]string),
+		created:                make(map[string][]string),
+		allowedRoots:           make(map[string]bool),
+		transferRoots:          make(map[string][]string),
+		emit:                   runtime.EventsEmit,
 	}
 
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = p.handleControl
@@ -479,29 +503,55 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 	return nil
 }
 
-func openFile(originalFileName string) (*os.File, error) {
-	//log.Printf("Opening file %v\n", originalFileName)
-	dir := filepath.Dir(originalFileName)
-	ext := filepath.Ext(originalFileName)
-	base := filepath.Base(originalFileName[:len(originalFileName)-len(ext)])
-
-	for i := 0; ; i++ {
-		name := base + ext
-		if i > 0 {
-			name = fmt.Sprintf("%s(%d)%s", base, i, ext)
-		}
-
-		newPath := filepath.Join(dir, name)
-		//log.Printf("Opening file %v\n", newPath)
-		file, err := os.OpenFile(newPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0644)
-
-		if err == nil {
-			log.Printf("Opened file %v\n", newPath)
-			return file, nil
-		}
-
-		log.Printf("Here error in opening file %v\n", err)
+// createIncomingFile creates the file an incoming chunk belongs to.
+// A single-file root is saved as downloadPath/<name>; a folder root as
+// downloadPath/<folder>/<path inside it>. Taken names get a " (n)" suffix.
+// It returns the open file and the path it was created at.
+func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, downloadPath string) (*os.File, string, error) {
+	rootName, err := SanitizeRootName(root.GetName())
+	if err != nil {
+		return nil, "", err
 	}
+	if err := os.MkdirAll(downloadPath, 0755); err != nil {
+		return nil, "", err
+	}
+
+	if root.GetType() != pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
+		f, path, err := createUniqueFile(downloadPath, rootName)
+		if err == nil {
+			p.trackCreated(root.GetId(), path)
+		}
+		return f, path, err
+	}
+
+	rel, err := SanitizeRelPath(meta.GetPath())
+	if err != nil {
+		return nil, "", err
+	}
+
+	rootDir, ok := p.rootDirs[root.GetId()]
+	if !ok {
+		rootDir, err = createUniqueDir(downloadPath, rootName)
+		if err != nil {
+			return nil, "", err
+		}
+		p.rootDirs[root.GetId()] = rootDir
+		p.trackCreated(root.GetId(), rootDir)
+	}
+	full, err := SafeJoin(rootDir, rel)
+	if err != nil {
+		return nil, "", err
+	}
+	dirs, err := mkdirAllTracked(rootDir, filepath.Dir(full))
+	p.trackCreated(root.GetId(), dirs...)
+	if err != nil {
+		return nil, "", err
+	}
+	f, path, err := createUniqueFile(filepath.Dir(full), filepath.Base(full))
+	if err == nil {
+		p.trackCreated(root.GetId(), path)
+	}
+	return f, path, err
 }
 
 func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath string) {
@@ -510,21 +560,19 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	f, ok := incomingFiles[incomingFileId]
 
 	if !ok {
-		log.Printf("File was not mentioned in handshake\n")
+		p.protocolError(protocolErrorf("chunk for file %q that was not offered", chunk.GetFileId()))
 		return
 	}
-
-	fileName := f.fileMeta.Path
-	fileName = strings.ReplaceAll(fileName, "/", string(filepath.Separator))
-	fileName = strings.ReplaceAll(fileName, `\`, string(filepath.Separator))
-	fileName = strings.TrimPrefix(fileName, " ")
-	if fileName == "" {
-		log.Printf("File name is empty\n")
+	if !p.isRootAllowed(f.rootId) {
+		p.protocolError(protocolErrorf("chunk for %q before it was accepted", f.fileMeta.GetPath()))
 		return
 	}
-	if filepath.IsAbs(fileName) {
-		log.Printf("Ignoring absolute file %v\n", fileName)
+	if err := f.validateChunk(chunk, len(payload)); err != nil {
+		p.protocolError(err)
 		return
+	}
+	if f.done || f.receivedChunks[int(chunk.GetIndex())] {
+		return // duplicate chunk: already written
 	}
 
 	if f.file == nil {
@@ -535,40 +583,16 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			return
 		}
 
-		var filePath string
-		var baseDir string
-		var cleanPath string
-		if rootEntry.Type == pb.RootEntryType_ROOT_ENTRY_TYPE_FILE {
-			baseDir = filepath.Join(downloadPath, rootEntry.Name)
-		} else {
-			baseDir = downloadPath
-		}
-
-		baseDir = filepath.Clean(baseDir)
-
-		filePath = filepath.Join(baseDir, fileName)
-		cleanPath = filepath.Clean(filePath)
-
-		rel, err := filepath.Rel(baseDir, cleanPath)
-
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			log.Printf("Invalid path %v\n", cleanPath)
-			return
-		}
-
-		err = os.MkdirAll(filepath.Dir(cleanPath), 0755)
+		file, savedPath, err := p.createIncomingFile(rootEntry, f.fileMeta, downloadPath)
 		if err != nil {
-			log.Printf("Error creating directory: %v\n", err)
-			return
-		}
-
-		file, err := openFile(cleanPath)
-		if err != nil {
-			log.Printf("Error opening file %v\n", err)
+			// Closing the connection fails the transfer on both sides
+			// instead of leaving it stuck.
+			p.protocolError(fmt.Errorf("cannot save %q from %q: %w", f.fileMeta.GetPath(), rootEntry.GetName(), err))
 			return
 		}
 
 		f.file = file
+		f.path = savedPath
 
 		rProgress, ok := p.rootReceivingProgress[rootEntry.GetId()]
 
@@ -582,7 +606,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			}
 			p.rootReceivingProgress[rootEntry.GetId()] = rProgress
 
-			runtime.EventsEmit(p.ctx, "receiving-started", map[string]string{
+			p.emit(p.ctx, "receiving-started", map[string]string{
 				"id":            f.rootId,
 				"file":          p.rootEntries[f.rootId].GetName(),
 				"totalChunks":   strconv.FormatInt(rProgress.TotalBytes, 10),
@@ -597,18 +621,20 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	finalHash := hash.Sum(nil)
 	receivedChecksum := hex.EncodeToString(finalHash)
 	//log.Printf("Calculated CheckSum %v Received Checksum %v\n", receivedChecksum, chunk.GetChecksum())
-	if receivedChecksum == chunk.GetChecksum() && f.receivedChunks[int(chunk.GetIndex())] == false {
+	if receivedChecksum == chunk.GetChecksum() {
 		offset := chunk.GetOffset()
 		_, err := f.file.WriteAt(payload, offset)
 
 		if err != nil {
-			log.Printf("Error writing to file %v: %v", f.fileMeta.Path, err)
+			p.protocolError(fmt.Errorf("cannot write %q: %w", f.path, err))
 			return
 		}
 		f.receivedChunks[int(chunk.GetIndex())] = true
 		f.receivedCount++
 	} else {
-		log.Printf("Received CheckSum %v is not equal to calculated Checksum %v\n", receivedChecksum, chunk.GetChecksum())
+		// TCP already guarantees delivery, so a mismatch means a broken or
+		// hostile sender. Fail instead of silently stalling the transfer.
+		p.protocolError(protocolErrorf("checksum mismatch in chunk %d of %q", chunk.GetIndex(), f.fileMeta.GetPath()))
 		return
 	}
 
@@ -619,7 +645,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	rProgress.mu.Unlock()
 
 	if time.Since(rProgress.LastEmit) >= time.Second {
-		runtime.EventsEmit(p.ctx, "receiving-progress", map[string]string{
+		p.emit(p.ctx, "receiving-progress", map[string]string{
 			"id":            rProgress.RootID,
 			"file":          p.rootEntries[rProgress.RootID].Name,
 			"totalBytes":    strconv.FormatInt(rProgress.TotalBytes, 10),
@@ -665,15 +691,19 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 		_ = f.file.Close()
 
-		log.Printf("Large file received %v\n", fileName)
+		log.Printf("File received %v\n", f.path)
 
 		if rProgress.TotalBytes == rProgress.TransferredBytes {
+			p.forgetCreated(rProgress.RootID)
 			for _, fn := range p.fileReceivedListeners {
 				fn(p.peer.ID, rProgress.RootID, p.rootEntries[rProgress.RootID].Name)
 			}
 		}
 
-		delete(incomingFiles, incomingFileId)
+		// Keep the entry, marked done, so a late duplicate chunk is ignored
+		// rather than treated as a chunk for an unknown file.
+		f.done = true
+		f.receivedChunks = nil
 	}
 }
 
@@ -695,18 +725,28 @@ func (p *PeerSession) handleDisconnect(err error) {
 }
 
 func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path string) {
-	//log.Printf("Handling Handshake %v\n", msg)
-	handshake := msg.GetPayload().(*pb.Message_Handshake).Handshake
+	handshake := msg.GetHandshake()
+	if err := validateHandshake(handshake); err != nil {
+		p.protocolError(err)
+		return
+	}
+	if msg.GetId() == "" {
+		p.protocolError(protocolErrorf("handshake without a transfer id"))
+		return
+	}
 	roots := handshake.GetRoots()
+	chunkSize := int64(handshake.GetChunkSize())
 
+	rootIDs := make([]string, 0, len(roots))
 	for _, rootEntry := range roots {
 		p.rootEntries[rootEntry.GetId()] = rootEntry
+		rootIDs = append(rootIDs, rootEntry.GetId())
 
 		for _, file := range rootEntry.Files {
 			incomingFileId := getIncomingFileId(msg.GetId(), rootEntry.GetId(), file.GetId())
 			incomingFiles[incomingFileId] = &chunkedFile{
-				totalChunks:    (file.Size + int64(handshake.GetChunkSize()-1)) / int64(handshake.GetChunkSize()),
-				chunkSize:      int(handshake.GetChunkSize()),
+				totalChunks:    (file.GetSize() + chunkSize - 1) / chunkSize,
+				chunkSize:      int(chunkSize),
 				fileMeta:       file,
 				receivedCount:  0,
 				receivedChunks: make(map[int]bool),
@@ -717,8 +757,53 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 		}
 	}
 
+	p.allowMu.Lock()
+	p.transferRoots[msg.GetId()] = rootIDs
+	p.allowMu.Unlock()
+
 	if p.onFileOffer != nil {
 		p.onFileOffer(p.peer.ID, msg.GetId(), roots, handshake.GetTotalSize())
+	}
+}
+
+// AllowRoots records which roots of an offer the user accepted. Call it
+// before telling the sender, so the first chunk is already allowed. With
+// all set, every root of the transfer is accepted.
+func (p *PeerSession) AllowRoots(transferId string, all bool, rootIds []string) {
+	p.allowMu.Lock()
+	defer p.allowMu.Unlock()
+	offered := p.transferRoots[transferId]
+	inOffer := make(map[string]bool, len(offered))
+	for _, id := range offered {
+		inOffer[id] = true
+	}
+	if all {
+		rootIds = offered
+	}
+	for _, id := range rootIds {
+		if inOffer[id] {
+			p.allowedRoots[id] = true
+		}
+	}
+	delete(p.transferRoots, transferId)
+}
+
+func (p *PeerSession) isRootAllowed(rootId string) bool {
+	p.allowMu.Lock()
+	defer p.allowMu.Unlock()
+	return p.allowedRoots[rootId]
+}
+
+// protocolError reports a fatal problem with the incoming stream and closes
+// the connection. The read loop then ends and the disconnect handlers clean
+// up any partial downloads.
+func (p *PeerSession) protocolError(err error) {
+	log.Printf("Closing connection to %v: %v\n", p.peer.Name, err)
+	if p.onError != nil {
+		p.onError(err)
+	}
+	if p.conn != nil {
+		_ = p.conn.Close()
 	}
 }
 

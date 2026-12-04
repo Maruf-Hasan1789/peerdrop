@@ -104,8 +104,8 @@ func sendHello(ctx context.Context, conn Connection, peer *discovery.Peer) error
 	return conn.Send(data, nil)
 }
 
-func receiveHello(conn Connection) (*pb.Hello, error) {
-	header, _, err := conn.Receive()
+func receiveHello(conn *tcpConnection) (*pb.Hello, error) {
+	header, _, err := conn.receive(maxHelloBytes)
 
 	if err != nil {
 		log.Printf("Error while receiving from connection %v\n", err)
@@ -120,6 +120,9 @@ func receiveHello(conn Connection) (*pb.Hello, error) {
 	}
 
 	hello := msg.GetHello()
+	if hello == nil {
+		return nil, fmt.Errorf("%w: first message is not a hello", ErrMalformedFrame)
+	}
 
 	return hello, nil
 }

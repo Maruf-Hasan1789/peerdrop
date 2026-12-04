@@ -1,0 +1,224 @@
+package session
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
+)
+
+const testChunk = 4 << 10
+
+// fakeConn records whether the session closed the connection.
+type fakeConn struct{ closed bool }
+
+func (c *fakeConn) Send([]byte, []byte) error        { return nil }
+func (c *fakeConn) Receive() ([]byte, []byte, error) { select {} }
+func (c *fakeConn) Close() error                     { c.closed = true; return nil }
+func (c *fakeConn) PeerInfo() discovery.Peer         { return discovery.Peer{Name: "test"} }
+
+func newReceiveSession(t *testing.T) (*PeerSession, *fakeConn) {
+	t.Helper()
+	conn := &fakeConn{}
+	p := NewPeerSession(context.Background(), conn, testConfig())
+	p.emit = func(context.Context, string, ...interface{}) {}
+	t.Cleanup(func() {
+		for k := range incomingFiles {
+			delete(incomingFiles, k)
+		}
+	})
+	return p, conn
+}
+
+func validOffer() *pb.Handshake {
+	return &pb.Handshake{
+		ChunkSize: testChunk,
+		TotalSize: 10_000,
+		Roots: []*pb.RootEntry{{
+			Id: "root-1", Name: "notes.txt", Type: pb.RootEntryType_ROOT_ENTRY_TYPE_FILE, Size: 10_000,
+			Files: []*pb.FileMeta{{Id: "file-1", Path: "notes.txt", Size: 10_000}},
+		}},
+	}
+}
+
+func offer(p *PeerSession, h *pb.Handshake) (offered bool) {
+	p.onFileOffer = func(string, string, []*pb.RootEntry, int64) { offered = true }
+	p.handleHandshake(&pb.Message{Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}}, nil, "")
+	return offered
+}
+
+func chunkMsg(index int32, offset int64, data []byte) *pb.Message {
+	sum := sha256.Sum256(data)
+	return &pb.Message{Id: "t1", Payload: &pb.Message_Chunk{Chunk: &pb.Chunk{
+		RootId: "root-1", FileId: "file-1", Index: index, Offset: offset,
+		Size: int64(len(data)), Checksum: hex.EncodeToString(sum[:]),
+	}}}
+}
+
+func TestValidateHandshakeRejectsBadOffers(t *testing.T) {
+	mutate := map[string]func(h *pb.Handshake){
+		"tiny chunk":        func(h *pb.Handshake) { h.ChunkSize = 1 },
+		"huge chunk":        func(h *pb.Handshake) { h.ChunkSize = 1 << 30 },
+		"no roots":          func(h *pb.Handshake) { h.Roots = nil },
+		"wrong total":       func(h *pb.Handshake) { h.TotalSize = 1 },
+		"wrong root size":   func(h *pb.Handshake) { h.Roots[0].Size = 5 },
+		"negative file":     func(h *pb.Handshake) { h.Roots[0].Files[0].Size = -1; h.Roots[0].Size = -1; h.TotalSize = -1 },
+		"traversal name":    func(h *pb.Handshake) { h.Roots[0].Name = "../../x" },
+		"empty name":        func(h *pb.Handshake) { h.Roots[0].Name = "" },
+		"missing root id":   func(h *pb.Handshake) { h.Roots[0].Id = "" },
+		"two files in file": func(h *pb.Handshake) { h.Roots[0].Files = append(h.Roots[0].Files, &pb.FileMeta{Id: "f2"}) },
+		"unknown type":      func(h *pb.Handshake) { h.Roots[0].Type = pb.RootEntryType_ROOT_ENTRY_TYPE_UNSPECIFIED },
+		"dir with bad path": func(h *pb.Handshake) {
+			h.Roots[0].Type = pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY
+			h.Roots[0].Files[0].Path = "../../escape"
+		},
+	}
+	if err := validateHandshake(validOffer()); err != nil {
+		t.Fatalf("valid offer rejected: %v", err)
+	}
+	for name, m := range mutate {
+		h := validOffer()
+		m(h)
+		if err := validateHandshake(h); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestBadHandshakeClosesConnectionWithoutOffer(t *testing.T) {
+	p, conn := newReceiveSession(t)
+	h := validOffer()
+	h.Roots[0].Name = ".."
+	if offer(p, h) {
+		t.Error("bad offer was shown to the user")
+	}
+	if !conn.closed {
+		t.Error("connection left open")
+	}
+}
+
+func TestChunksRefusedUntilAccepted(t *testing.T) {
+	dl := t.TempDir()
+	p, conn := newReceiveSession(t)
+	if !offer(p, validOffer()) {
+		t.Fatal("valid offer not shown")
+	}
+
+	p.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk), dl)
+
+	if !conn.closed {
+		t.Error("chunk before acceptance did not close the connection")
+	}
+	if entries, _ := os.ReadDir(dl); len(entries) != 0 {
+		t.Errorf("wrote %d entries before the user accepted", len(entries))
+	}
+}
+
+func TestDeclinedRootIsNeverWritten(t *testing.T) {
+	dl := t.TempDir()
+	p, conn := newReceiveSession(t)
+	offer(p, validOffer())
+	p.AllowRoots("t1", false, nil) // user unticked everything
+
+	p.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk), dl)
+
+	if !conn.closed {
+		t.Error("chunk for a declined root did not close the connection")
+	}
+	if entries, _ := os.ReadDir(dl); len(entries) != 0 {
+		t.Errorf("wrote %d entries for a declined root", len(entries))
+	}
+}
+
+func TestAcceptedFileIsWrittenCorrectly(t *testing.T) {
+	dl := t.TempDir()
+	p, conn := newReceiveSession(t)
+	offer(p, validOffer())
+	p.AllowRoots("t1", true, nil)
+
+	data := make([]byte, 10_000)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	// Send out of order, with a duplicate, as a sender might.
+	parts := []struct {
+		i    int32
+		from int
+		to   int
+	}{{2, 8192, 10_000}, {0, 0, 4096}, {1, 4096, 8192}, {1, 4096, 8192}}
+	for _, part := range parts {
+		chunk := data[part.from:part.to]
+		p.handleChunk(chunkMsg(part.i, int64(part.from), chunk), chunk, dl)
+	}
+
+	if conn.closed {
+		t.Fatal("valid transfer closed the connection")
+	}
+	got, err := os.ReadFile(filepath.Join(dl, "notes.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Error("received file differs from what was sent")
+	}
+}
+
+func TestMalformedChunksCloseConnection(t *testing.T) {
+	cases := map[string]func() (*pb.Message, []byte){
+		"index out of range": func() (*pb.Message, []byte) {
+			d := make([]byte, 100)
+			return chunkMsg(9, 9*testChunk, d), d
+		},
+		"wrong offset": func() (*pb.Message, []byte) {
+			d := make([]byte, testChunk)
+			return chunkMsg(0, 1<<40, d), d
+		},
+		"too long": func() (*pb.Message, []byte) {
+			d := make([]byte, testChunk+1)
+			return chunkMsg(0, 0, d), d
+		},
+		"short middle chunk": func() (*pb.Message, []byte) {
+			d := make([]byte, 10)
+			return chunkMsg(0, 0, d), d
+		},
+		"bad checksum": func() (*pb.Message, []byte) {
+			d := make([]byte, testChunk)
+			m := chunkMsg(0, 0, d)
+			m.GetChunk().Checksum = "00"
+			return m, d
+		},
+		"unknown file": func() (*pb.Message, []byte) {
+			d := make([]byte, testChunk)
+			m := chunkMsg(0, 0, d)
+			m.GetChunk().FileId = "nope"
+			return m, d
+		},
+	}
+	for name, build := range cases {
+		t.Run(name, func(t *testing.T) {
+			dl := t.TempDir()
+			p, conn := newReceiveSession(t)
+			offer(p, validOffer())
+			p.AllowRoots("t1", true, nil)
+
+			msg, payload := build()
+			p.handleChunk(msg, payload, dl)
+
+			if !conn.closed {
+				t.Error("connection left open")
+			}
+			info, err := os.Stat(filepath.Join(dl, "notes.txt"))
+			if err == nil && info.Size() > 10_000 {
+				t.Errorf("file grew to %d bytes", info.Size())
+			}
+		})
+	}
+}
+
+func testConfig() transport2.SessionConfig { return transport2.SessionConfig{ChunkSize: testChunk} }
