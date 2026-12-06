@@ -14,6 +14,8 @@ const folderPicker = document.getElementById("folderPicker");
 const permissionRequired = document.getElementById("permissionToggle");
 const footer = document.getElementById("settings-footer");
 const myDeviceName = document.getElementById("my-device-name");
+const loadError = document.getElementById("settings-load-error");
+let loadState = "loading";
 
 let originalSettings = {
     user_name: "",
@@ -43,10 +45,14 @@ function hasSettingsChanged() {
 }
 
 function updateSaveButton() {
-    saveSettingsBtn.disabled = !hasSettingsChanged() || userName.value.trim() === "";
+    saveSettingsBtn.disabled = loadState !== "ready" || !hasSettingsChanged() || userName.value.trim() === "";
 }
 
 async function loadSettings() {
+    loadState = "loading";
+    loadError.hidden = true;
+    [userName, downloadPath, permissionRequired, folderPicker].forEach(el => { el.disabled = true; });
+    updateSaveButton();
     try {
         const settings = await GetSettings();
         originalSettings = {
@@ -54,10 +60,15 @@ async function loadSettings() {
             download_path: settings.download_path || "",
             is_permission_required_to_send_files: !!settings.is_permission_required_to_send_files
         };
+        loadState = "ready";
         fillInputs(originalSettings);
         if (myDeviceName) myDeviceName.textContent = originalSettings.user_name || "This device";
     } catch (err) {
         console.error("Failed to load settings:", err);
+        loadState = "error";
+        loadError.hidden = false;
+    } finally {
+        [userName, downloadPath, permissionRequired, folderPicker].forEach(el => { el.disabled = loadState !== "ready"; });
     }
 }
 
@@ -67,6 +78,7 @@ function discardAndClose() {
 }
 
 loadSettings();
+document.getElementById("retry-settings").addEventListener("click", loadSettings);
 
 settingsButton.addEventListener("click", () => {
     showSection("general");

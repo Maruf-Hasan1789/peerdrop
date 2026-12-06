@@ -1,5 +1,5 @@
 import { EventsOn, WindowShow, WindowUnminimise } from "../../wailsjs/runtime";
-import { escapeHtml, fileTypeOf, formatBytes, hueOf, initialsOf, showToast } from "../utils/utils";
+import { escapeHtml, fileTypeOf, formatBytes, initialsOf, showToast } from "../utils/utils";
 import { closeModal, openModal } from "../core/modal";
 import { createTransferRow, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
 import { ReceiveFilePermission } from "../../wailsjs/go/app/App";
@@ -36,12 +36,11 @@ function showPermissionPopup(sender) {
 
     // Header: sender avatar + headline
     const avatar = document.getElementById("permission-avatar");
-    avatar.style.setProperty("--avatar-hue", hueOf(sender.id || senderName));
     avatar.textContent = initialsOf(senderName);
     document.getElementById("permission-title").textContent =
         `${senderName} wants to send you ${plural(files.length)}`;
     document.getElementById("permission-message").textContent =
-        `${formatBytes(totalBytes)} in total · untick anything you don't want`;
+        `${formatBytes(totalBytes)} · Choose which files to receive.`;
 
     // One checkbox per file, all ticked by default
     fileList.innerHTML = "";
@@ -53,7 +52,7 @@ function showPermissionPopup(sender) {
             <label class="pm-file">
                 <input type="checkbox" class="checkbox pm-check" data-file-id="${escapeHtml(String(file.id))}" checked>
                 <span class="file-thumb tone-${type.tone}" aria-hidden="true">
-                    <span class="material-symbols-outlined">${type.icon}</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${type.icon}"></use></svg>
                 </span>
                 <span class="pm-file-text">
                     <span class="pm-file-name" title="${escapeHtml(file.file_name)}">${escapeHtml(file.file_name)}</span>
