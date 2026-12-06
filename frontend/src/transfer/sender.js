@@ -25,6 +25,7 @@ const pickFolder = document.getElementById("pick-folder");
 
 const toggle = document.getElementById('browse-dropdown-toggle');
 const menu = document.getElementById('browse-dropdown-menu');
+let isSubmitting = false;
 
 
 export const ongoingTransfers = new Map();
@@ -102,6 +103,7 @@ function initSendButton() {
     btn.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
+        const restoreFocus = document.activeElement === btn;
         try {
             if (receiverSelect.value === "") {
                 showToast("Choose a device first", "Pick who to send to from Nearby devices.", "info");
@@ -119,11 +121,18 @@ function initSendButton() {
                 return;
             }
 
+            isSubmitting = true;
+            updateSendSummary();
+            document.querySelector('.transfers-panel [data-filter="all"]').click();
             await SendFileToPeer(receiverId, paths);
             resetFileSelection();
+            if (restoreFocus) pickFile.focus();
         } catch (err) {
             console.error("Error while sending file:", err);
             showConnectionError("The connection to the device was lost before the transfer started. Check that it's still on the same network.");
+        } finally {
+            isSubmitting = false;
+            updateSendSummary();
         }
     });
 }
@@ -211,7 +220,7 @@ document.addEventListener("dragover", (event) => event.preventDefault());
 
 function showConnectionError(message) {
     connectionErrorMsg.textContent = message;
-    openModal(ERROR_MODAL_ID, {focus: "#retry-send"});
+    openModal(ERROR_MODAL_ID, {focus: "#retry-send", returnFocus: sendFileButton});
 }
 
 function dismissConnectionError() {
@@ -259,8 +268,6 @@ export function handleFileSelection(paths) {
     renderSelectedFiles(filePath);
     console.log("File Path: ", filePath);
 
-    sendFileButton.disabled = false;
-
     // Toggle UI: Keep drop zone visible, show file info bar
     if (dropZone) dropZone.style.display = 'flex';
     if (fileInfoBar) fileInfoBar.style.display = 'flex';
@@ -278,21 +285,24 @@ function renderSelectedFiles(filePath) {
         div.classList.add("file-item");
 
         div.innerHTML = `<div class="file-thumb tone-${type.tone}" aria-hidden="true">
-                            <span class="material-symbols-outlined">${type.icon}</span>
+                            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${type.icon}"></use></svg>
                         </div>
                         <div class="file-item-text">
                             <span class="file-name" title="${escapeHtml(file)}">${escapeHtml(name)}</span>
                             <span class="file-path">${escapeHtml(getParentDir(file))}</span>
                         </div>
                         <button type="button" class="remove-btn" aria-label="Remove ${escapeHtml(name)}" title="Remove">
-                            <span class="material-symbols-outlined">close</span>
+                            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
                         </button>`;
 
         div.querySelector(".remove-btn").addEventListener("click", (e) => {
             e.stopPropagation();
+            const index = [...filePath].indexOf(file);
             filePath.delete(file);
             updateUploadFileButtons();
             renderSelectedFiles(filePath);
+            const remaining = selectedFileList.querySelectorAll(".remove-btn");
+            (remaining[Math.min(index, remaining.length - 1)] || pickFile).focus();
         });
 
         selectedFileList.appendChild(div);
@@ -300,27 +310,32 @@ function renderSelectedFiles(filePath) {
     updateSendSummary();
 }
 
-function updateSendSummary() {
+export function updateSendSummary() {
     const n = filePath.size;
     const noun = n === 1 ? "item" : "items";
     const summary = document.getElementById("selected-file-summary");
     const label = document.getElementById("send-btn-label");
     if (summary) summary.textContent = `${n} ${noun} ready to send`;
-    if (label) label.textContent = n > 0 ? `Send ${n} ${noun}` : "Send";
+    if (label) label.textContent = isSubmitting ? "Waiting for device…" : n > 0 ? `Send ${n} ${noun}` : "Send";
+    sendFileButton.disabled = n === 0 || !receiverSelect.value || isSubmitting;
+    sendFileButton.setAttribute("aria-busy", String(isSubmitting));
+    document.querySelector(".composer").classList.toggle("has-files", n > 0);
+    const guidance = document.getElementById("send-guidance");
+    guidance.hidden = !!receiverSelect.value;
+    guidance.textContent = "Choose a nearby device to send these files.";
 }
 
 function updateUploadFileButtons() {
     if (filePath.size === 0) {
-        sendFileButton.disabled = true;
         if (dropZone) dropZone.style.display = 'flex';
         if (fileInfoBar) fileInfoBar.style.display = 'none';
-    } else {
-        sendFileButton.disabled = false;
     }
+    updateSendSummary();
 }
 
 
 function resetFileSelection() {
+    const restoreFocus = fileInfoBar.contains(document.activeElement);
     filePath.clear();
     selectedFileList.innerHTML = "";
     updateSendSummary();
@@ -329,6 +344,7 @@ function resetFileSelection() {
     // Toggle UI back
     if (dropZone) dropZone.style.display = 'flex';
     if (fileInfoBar) fileInfoBar.style.display = 'none';
+    if (restoreFocus) pickFile.focus();
     console.log("File Path: ", filePath);
 }
 
@@ -341,8 +357,9 @@ if (clearFileBtn) {
 clearSelection.addEventListener(("click"), clearReceiverSelection);
 
 export function clearReceiverSelection() {
+    const restoreFocus = document.activeElement === clearSelection;
     if(receiverSelect.value.length > 0) {
-        DisconnectPeer(receiverSelect.value).then(r =>{
+        DisconnectPeer(receiverSelect.value).then(() =>{
             console.log("Receiver Select is disconnected");
         });
     }
@@ -351,52 +368,91 @@ export function clearReceiverSelection() {
 
     document.getElementById("receiver-select").value = "";
 
-    document.getElementById("selected-peer-name").textContent = "No device selected";
-    document.getElementById("selected-peer-status").textContent = "Pick one from Nearby devices";
+    document.getElementById("selected-peer-name").textContent = "Choose a nearby device";
+    document.getElementById("selected-peer-status").textContent = "Select a device from the list to send files.";
     const avatar = document.getElementById("selected-peer-avatar");
     if (avatar) {
         avatar.removeAttribute("style");
-        avatar.innerHTML = `<span class="material-symbols-outlined">devices</span>`;
+        avatar.innerHTML = `<svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#devices"></use></svg>`;
     }
     const card = document.getElementById("selected-peer-card");
     card.classList.remove("active");
     card.classList.add("empty-state");
     clearSelection.style.display = "none";
 
-    document.querySelectorAll("#peer-list li")
-        .forEach(el => el.classList.remove("selected"));
+    document.querySelectorAll("#peer-list li").forEach(el => {
+        el.classList.remove("selected");
+        el.querySelector("button").setAttribute("aria-pressed", "false");
+    });
+    updateSendSummary();
+    if (restoreFocus) (document.querySelector(".peer-button") || pickFile).focus();
 }
 
 
 pickFile.addEventListener("click", async () => {
-    console.log("Picking File")
-    const pickedFiles = await PickFiles();
-    console.log("Picked Files ", pickedFiles);
-    handleFileSelection(pickedFiles);
+    try {
+        handleFileSelection(await PickFiles());
+    } catch (err) {
+        if (String(err).toLowerCase().includes("no file selected")) return;
+        showToast("Couldn't choose files", "Please try choosing them again.", "error");
+    }
 });
 
 pickFolder.addEventListener("click", async ()=> {
-   console.log("Picking Folder");
-   const pickedFolder = await PickFolder();
-   console.log("Picked Folder ", pickedFolder)
-    handleFileSelection(pickedFolder);
+    setBrowseMenu(false, true);
+    try {
+        handleFileSelection(await PickFolder());
+    } catch (err) {
+        if (String(err).toLowerCase().includes("no folders selected")) return;
+        showToast("Couldn't choose a folder", "Please try choosing it again.", "error");
+    }
 });
 
-
-toggle.addEventListener('click', (e) => {
-    e.stopPropagation(); // prevent document click from immediately hiding
-    const open = menu.style.display !== 'flex';
+function setBrowseMenu(open, focus = false) {
     menu.style.display = open ? 'flex' : 'none';
     toggle.classList.toggle('is-open', open);
+    toggle.setAttribute("aria-expanded", String(open));
+    if (focus) (open ? pickFolder : toggle).focus();
+}
+
+toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setBrowseMenu(toggle.getAttribute("aria-expanded") !== "true");
+});
+toggle.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setBrowseMenu(true, true);
+    }
+});
+menu.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setBrowseMenu(false, true);
+    }
+    if (e.key === "Tab") setBrowseMenu(false, true);
+});
+
+document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+        e.preventDefault();
+        setBrowseMenu(false, true);
+    }
 });
 
 // Hide dropdown if clicking outside
 document.addEventListener('click', () => {
-    menu.style.display = 'none';
-    toggle.classList.remove('is-open');
+    setBrowseMenu(false);
 });
 
-EventsOn("transfer-permission-denied", (payload) => {
+dropZone.addEventListener("dragenter", () => dropZone.classList.add("drag-over"));
+dropZone.addEventListener("dragleave", e => {
+    if (!dropZone.contains(e.relatedTarget)) dropZone.classList.remove("drag-over");
+});
+document.addEventListener("drop", () => dropZone.classList.remove("drag-over"));
+
+EventsOn("transfer-permission-denied", () => {
     console.log("Here transfer permission in frontend")
     showToast("Transfer declined", "The receiving device didn't accept the files.", "error");
 });

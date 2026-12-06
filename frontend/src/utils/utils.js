@@ -15,13 +15,13 @@ export function showToast(title, message = "", type = "info") {
     toast.className = `toast toast-${type}`;
     toast.setAttribute("role", type === "error" ? "alert" : "status");
     toast.innerHTML = `
-        <span class="toast-icon material-symbols-outlined" aria-hidden="true">${TOAST_ICONS[type] || "info"}</span>
+        <svg class="toast-icon pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${TOAST_ICONS[type] || "info"}"></use></svg>
         <div class="toast-text">
             <strong>${escapeHtml(title)}</strong>
             ${message ? `<span>${escapeHtml(message)}</span>` : ""}
         </div>
         <button type="button" class="toast-close" aria-label="Dismiss">
-            <span class="material-symbols-outlined">close</span>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
         </button>
     `;
 
@@ -31,11 +31,16 @@ export function showToast(title, message = "", type = "info") {
         toast.classList.add("is-leaving");
         setTimeout(() => toast.remove(), 200);
     };
-    const arm = () => { timer = setTimeout(dismiss, type === "error" ? 7000 : 4500); };
+    const arm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(dismiss, type === "error" ? 7000 : 4500);
+    };
 
     toast.querySelector(".toast-close").addEventListener("click", dismiss);
     toast.addEventListener("mouseenter", () => clearTimeout(timer));
     toast.addEventListener("mouseleave", arm);
+    toast.addEventListener("focusin", () => clearTimeout(timer));
+    toast.addEventListener("focusout", arm);
 
     container.appendChild(toast);
     // Keep at most 4 on screen.
@@ -46,7 +51,7 @@ export function showToast(title, message = "", type = "info") {
 export function escapeHtml(text) {
     const div = document.createElement("div");
     div.textContent = text ?? "";
-    return div.innerHTML;
+    return div.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
 const FILE_TYPES = [
@@ -60,7 +65,7 @@ const FILE_TYPES = [
     {tone: "app", icon: "deployed_code", ext: ["exe", "dmg", "pkg", "apk", "deb", "rpm", "appimage", "msi"]},
 ];
 
-/** Returns a Material Symbols icon name and a colour tone for a file name. */
+/** Returns a local icon and a file category for a file name. */
 export function fileTypeOf(fileName) {
     const name = (fileName || "").toLowerCase();
     const dot = name.lastIndexOf(".");
@@ -79,13 +84,6 @@ export function initialsOf(name) {
         return parts[0].slice(0, 2).toUpperCase();
     }
     return (parts[0][0] + parts[1][0]).toUpperCase();
-}
-
-/** Stable hue (0–359) derived from a string, used for avatar colours. */
-export function hueOf(text) {
-    let h = 0;
-    for (const ch of text || "") h = (h * 31 + ch.charCodeAt(0)) % 360;
-    return h;
 }
 
 export function formatBytes(bytes) {

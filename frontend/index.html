@@ -15,54 +15,52 @@
             document.documentElement.dataset.theme = pref === "light" ? "light" : "dark";
         })();
     </script>
-    <link rel="icon" type="image/png" href="src/assets/images/peerdrop.png">
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
-          rel="stylesheet">
+    <link rel="icon" type="image/svg+xml" href="/icons/peerdrop.svg">
 </head>
 <body>
+<a class="skip-link" href="#main-column">Skip to content</a>
 <div class="app-shell">
     <!-- Sidebar: nearby devices -->
     <aside id="sidebar-column" class="sidebar">
         <div class="brand">
-            <img src="src/assets/images/peerdrop.png" alt="" class="brand-logo">
+            <svg class="brand-logo" aria-hidden="true"><use href="/icons/ui.svg#peerdrop"></use></svg>
             <div class="brand-text">
                 <span class="brand-name">PeerDrop</span>
-                <span class="brand-tagline">Local network transfers</span>
             </div>
         </div>
 
         <div class="sidebar-section-head">
             <span class="sidebar-label">Nearby devices</span>
             <div class="sidebar-head-meta">
-                <span class="online-pill" aria-label="Peers online">
-                    <span class="live-dot" aria-hidden="true"></span>
+                <span class="peer-count" aria-label="Devices available">
                     <span id="active-peer-count">0</span>
                 </span>
                 <button id="refresh-connected-peer-btn" class="icon-btn icon-btn-sm" title="Refresh devices" aria-label="Refresh devices">
-                    <span class="material-symbols-outlined">refresh</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#refresh"></use></svg>
                 </button>
             </div>
         </div>
 
         <div class="peer-list-wrapper">
-            <ul id="peer-list" class="peer-list">
+            <ul id="peer-list" class="peer-list" aria-label="Nearby devices">
                 <!-- Peer items will be dynamically inserted here -->
             </ul>
             <div id="peer-list-empty" class="peer-list-empty" aria-live="polite">
                 <div class="radar" aria-hidden="true">
-                    <span class="material-symbols-outlined">wifi_tethering</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#wifi_tethering"></use></svg>
                 </div>
-                <p class="empty-title">Looking for devices…</p>
-                <p class="empty-hint">Devices running PeerDrop on the same network will show up here.</p>
+                <p class="empty-title" id="discovery-title">No devices found</p>
+                <p class="empty-hint" id="discovery-hint">Open PeerDrop on another device connected to the same Wi-Fi or local network.</p>
             </div>
         </div>
 
         <div class="sidebar-footer">
             <div class="me-card">
                 <div class="me-avatar" aria-hidden="true">
-                    <span class="material-symbols-outlined">laptop_mac</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#laptop_mac"></use></svg>
                 </div>
                 <div class="me-info">
+                    <span class="device-caption">This device</span>
                     <span id="my-device-name" class="me-name">This device</span>
                     <span class="me-meta"><span class="live-dot" aria-hidden="true"></span>Visible on your network</span>
                 </div>
@@ -71,58 +69,59 @@
     </aside>
 
     <!-- Workspace -->
-    <main id="main-column" class="workspace">
+    <main id="main-column" class="workspace" tabindex="-1">
         <header class="workspace-header">
             <div class="workspace-heading">
                 <h1 class="workspace-title">Send files</h1>
-                <div id="selected-peer-card" class="recipient-chip empty-state">
-                    <span class="recipient-label">To</span>
-                    <span class="recipient-avatar" id="selected-peer-avatar" aria-hidden="true">
-                        <span class="material-symbols-outlined">devices</span>
-                    </span>
-                    <span id="selected-peer-name" class="recipient-name">No device selected</span>
-                    <span id="selected-peer-status" class="recipient-status">Pick one from Nearby devices</span>
-                    <button type="button" id="clear-selection" class="recipient-clear" style="display: none;"
-                            aria-label="Clear selection" title="Clear selection">
-                        <span class="material-symbols-outlined">close</span>
-                    </button>
-                </div>
-                <input type="hidden" id="receiver-select" value="">
             </div>
             <div class="header-actions">
-                <button class="icon-btn" id="history-toggle" title="Transfer history" aria-label="Transfer history">
-                    <span class="material-symbols-outlined">history</span>
+                <button class="header-btn" id="history-toggle" title="Transfer history" aria-label="Transfer history">
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#history"></use></svg>
+                    <span>History</span>
                 </button>
                 <button class="icon-btn" id="settings-toggle" title="Settings" aria-label="Settings">
-                    <span class="material-symbols-outlined">settings</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#settings"></use></svg>
                 </button>
             </div>
         </header>
 
         <div class="workspace-body">
             <!-- Composer: drop zone + selected files -->
-            <section class="composer">
+            <section class="composer" aria-label="Prepare files to send">
+                <div id="selected-peer-card" class="recipient-line empty-state" aria-live="polite">
+                    <span class="recipient-label">To</span>
+                    <span class="recipient-avatar" id="selected-peer-avatar" aria-hidden="true">
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#devices"></use></svg>
+                    </span>
+                    <span id="selected-peer-name" class="recipient-name">Choose a nearby device</span>
+                    <span id="selected-peer-status" class="recipient-status">Select a device from the list to send files.</span>
+                    <button type="button" id="clear-selection" class="recipient-clear" style="display: none;"
+                            aria-label="Clear selection" title="Clear selection">
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
+                    </button>
+                </div>
+                <input type="hidden" id="receiver-select" value="">
                 <div id="drop-zone" class="drop-zone">
                     <div class="drop-icon" aria-hidden="true">
-                        <span class="material-symbols-outlined">upload_file</span>
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#upload_file"></use></svg>
                     </div>
                     <div class="drop-text">
-                        <p class="drop-title">Drop files or folders here</p>
-                        <p class="drop-hint">They go straight to the selected device over your local network.</p>
+                        <p class="drop-title">Drop files or folders</p>
+                        <p class="drop-hint">Or choose what you want to send.</p>
                     </div>
                     <div class="browse-wrapper">
-                        <button id="browse-dropdown-toggle" class="btn-secondary-pd" type="button" aria-haspopup="menu">
-                            <span>Browse</span>
-                            <span class="material-symbols-outlined">expand_more</span>
-                        </button>
-                        <div id="browse-dropdown-menu" class="dropdown-menu" role="menu">
-                            <button type="button" id="pick-file" class="menu-item" role="menuitem">
-                                <span class="material-symbols-outlined">description</span>
-                                <span>Files…</span>
+                        <div class="file-picker">
+                            <button id="pick-file" class="btn-secondary-pd" type="button">Choose files</button>
+                            <button id="browse-dropdown-toggle" class="btn-secondary-pd picker-more" type="button"
+                                    aria-haspopup="menu" aria-expanded="false" aria-controls="browse-dropdown-menu"
+                                    aria-label="More file options" title="More file options">
+                                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#expand_more"></use></svg>
                             </button>
+                        </div>
+                        <div id="browse-dropdown-menu" class="dropdown-menu" role="menu" aria-label="File options">
                             <button type="button" id="pick-folder" class="menu-item" role="menuitem">
-                                <span class="material-symbols-outlined">folder</span>
-                                <span>Folder…</span>
+                                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#folder"></use></svg>
+                                <span>Choose a folder…</span>
                             </button>
                         </div>
                     </div>
@@ -130,13 +129,14 @@
 
                 <div id="file-info-bar" class="file-tray" style="display: none">
                     <div class="file-tray-head">
-                        <span id="selected-file-summary" class="file-tray-title">Ready to send</span>
+                        <span id="selected-file-summary" class="file-tray-title" role="status">Ready to send</span>
                     </div>
                     <div id="selectedFileListContainer" class="file-list"></div>
                     <div class="file-actions">
+                        <p id="send-guidance" class="send-guidance">Choose a device to continue.</p>
                         <button id="clear-file" class="btn-ghost-pd" type="button">Clear all</button>
                         <button id="send-btn" class="btn-primary-pd send-btn" type="button" disabled>
-                            <span class="material-symbols-outlined">send</span>
+                            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#send"></use></svg>
                             <span id="send-btn-label">Send</span>
                         </button>
                     </div>
@@ -144,32 +144,32 @@
             </section>
 
             <!-- Transfers panel -->
-            <section class="transfers-panel">
+            <section class="transfers-panel" aria-labelledby="transfers-heading">
                 <div class="transfers-head">
-                    <h2 class="panel-title">Transfers</h2>
+                    <h2 class="panel-title" id="transfers-heading">Transfers</h2>
                     <div class="tabs" role="tablist" aria-label="Filter transfers">
                         <button type="button" class="tab active" role="tab" data-filter="all" aria-selected="true">
                             All <span id="all-count" class="tab-count">0</span>
                         </button>
-                        <button type="button" class="tab" role="tab" data-filter="send" aria-selected="false">
+                        <button type="button" class="tab" role="tab" tabindex="-1" data-filter="send" aria-selected="false">
                             Sending <span id="send-file-count" class="tab-count">0</span>
                         </button>
-                        <button type="button" class="tab" role="tab" data-filter="receive" aria-selected="false">
+                        <button type="button" class="tab" role="tab" tabindex="-1" data-filter="receive" aria-selected="false">
                             Receiving <span id="receive-count" class="tab-count">0</span>
                         </button>
-                        <button type="button" class="tab" role="tab" data-filter="failed" aria-selected="false">
+                        <button type="button" class="tab" role="tab" tabindex="-1" data-filter="failed" aria-selected="false">
                             Failed <span id="failed-count" class="tab-count">0</span>
                         </button>
                     </div>
                 </div>
-                <div id="transfers-body" class="transfers-body" data-filter="all">
+                <div id="transfers-body" class="transfers-body" data-filter="all" role="tabpanel" tabindex="0" aria-label="All transfers">
                     <div id="transfer-list" class="transfer-list" data-dir="send"></div>
                     <div id="receive-list" class="transfer-list" data-dir="receive"></div>
                     <div id="failed-list" class="transfer-list" data-dir="failed"></div>
-                    <div id="transfers-empty" class="transfers-empty">
-                        <span class="material-symbols-outlined">swap_vert</span>
+                    <div id="transfers-empty" class="transfers-empty" role="status">
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#swap_vert"></use></svg>
                         <p class="empty-title" id="transfers-empty-title">No transfers yet</p>
-                        <p class="empty-hint" id="transfers-empty-hint">Files you send or receive will show up here.</p>
+                        <p class="empty-hint" id="transfers-empty-hint">Your active transfers will appear here.</p>
                     </div>
                 </div>
             </section>
@@ -183,11 +183,11 @@
         <nav class="settings-nav" aria-label="Settings sections">
             <p class="settings-nav-title">Settings</p>
             <button type="button" class="modal-nav-item active" data-section="general">
-                <span class="material-symbols-outlined">tune</span>
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#tune"></use></svg>
                 <span>General</span>
             </button>
             <button type="button" class="modal-nav-item" data-section="about" id="nav-about">
-                <span class="material-symbols-outlined">info</span>
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#info"></use></svg>
                 <span>About</span>
             </button>
         </nav>
@@ -199,31 +199,35 @@
                     <p class="modal-subtitle" id="settings-section-subtitle">Appearance, identity and how you receive files</p>
                 </div>
                 <button type="button" class="icon-btn" id="close-settings" title="Close" aria-label="Close settings">
-                    <span class="material-symbols-outlined">close</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
                 </button>
             </header>
 
             <div class="settings-content">
                 <!-- General -->
                 <div id="settings-general" class="settings-section active">
+                    <div id="settings-load-error" class="inline-notice" role="alert" hidden>
+                        <p>Couldn't load settings.</p>
+                        <button type="button" id="retry-settings" class="btn-ghost-pd btn-sm">Try again</button>
+                    </div>
                     <h3 class="settings-group-title">Appearance</h3>
                     <div class="settings-group">
                         <div class="setting-row">
                             <div class="setting-info">
                                 <span class="setting-label" id="appearance-label">Theme</span>
-                                <p class="setting-description">Match your system, or always use light or dark</p>
+                                <p class="setting-description">Choose how PeerDrop looks</p>
                             </div>
                             <div class="tabs theme-picker" role="radiogroup" aria-labelledby="appearance-label">
-                                <button type="button" class="tab theme-option" role="radio" data-theme-option="system" aria-checked="false">
-                                    <span class="material-symbols-outlined">contrast</span>
+                                <button type="button" class="tab theme-option" role="radio" tabindex="-1" data-theme-option="system" aria-checked="false">
+                                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#contrast"></use></svg>
                                     <span>System</span>
                                 </button>
-                                <button type="button" class="tab theme-option" role="radio" data-theme-option="light" aria-checked="false">
-                                    <span class="material-symbols-outlined">light_mode</span>
+                                <button type="button" class="tab theme-option" role="radio" tabindex="-1" data-theme-option="light" aria-checked="false">
+                                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#light_mode"></use></svg>
                                     <span>Light</span>
                                 </button>
-                                <button type="button" class="tab theme-option" role="radio" data-theme-option="dark" aria-checked="false">
-                                    <span class="material-symbols-outlined">dark_mode</span>
+                                <button type="button" class="tab theme-option" role="radio" tabindex="-1" data-theme-option="dark" aria-checked="false">
+                                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#dark_mode"></use></svg>
                                     <span>Dark</span>
                                 </button>
                             </div>
@@ -235,7 +239,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <label for="userName" class="setting-label">Display name</label>
-                                <p class="setting-description">How other devices see you on the network</p>
+                                <p class="setting-description">Shown to nearby devices</p>
                             </div>
                             <input type="text" id="userName" class="text-input" placeholder="Your name" autocomplete="off" spellcheck="false">
                         </div>
@@ -256,11 +260,11 @@
                         <div class="setting-row setting-row-stack">
                             <div class="setting-info">
                                 <label for="downloadPath" class="setting-label">Save files to</label>
-                                <p class="setting-description">Where received files are stored</p>
+                                <p class="setting-description">Received files are saved in this folder</p>
                             </div>
                             <div class="path-picker">
                                 <div class="path-field">
-                                    <span class="material-symbols-outlined" aria-hidden="true">folder</span>
+                                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#folder"></use></svg>
                                     <input type="text" id="downloadPath" class="path-input" readonly>
                                 </div>
                                 <button type="button" id="folderPicker" class="btn-secondary-pd">Change…</button>
@@ -273,7 +277,7 @@
                 <div id="settings-about" class="settings-section">
                     <div id="aboutPage" class="about">
                         <div class="about-hero">
-                            <img src="src/assets/images/peerdrop.png" alt="" class="about-logo">
+                            <svg class="about-logo" aria-hidden="true"><use href="/icons/ui.svg#peerdrop"></use></svg>
                             <div class="about-hero-text">
                                 <h3 class="about-name">PeerDrop</h3>
                                 <span id="aboutVersion" class="about-version">Version 0.1.0</span>
@@ -285,20 +289,20 @@
 
                         <div class="settings-group">
                             <a href="https://www.linkedin.com/in/sharior/" id="aboutProductDesigner" target="_blank" class="setting-row link-row">
-                                <span class="row-icon material-symbols-outlined" aria-hidden="true">palette</span>
+                                <svg class="row-icon pd-icon" aria-hidden="true"><use href="/icons/ui.svg#palette"></use></svg>
                                 <span class="setting-info">
                                     <span class="setting-description">Product design</span>
                                     <span class="setting-label">Sharior Farhan</span>
                                 </span>
-                                <span class="material-symbols-outlined link-arrow" aria-hidden="true">arrow_outward</span>
+                                <svg class="pd-icon link-arrow" aria-hidden="true"><use href="/icons/ui.svg#arrow_outward"></use></svg>
                             </a>
                             <a href="https://www.linkedin.com/in/marufhasan1789/" id="aboutAuthor" target="_blank" class="setting-row link-row">
-                                <span class="row-icon material-symbols-outlined" aria-hidden="true">code</span>
+                                <svg class="row-icon pd-icon" aria-hidden="true"><use href="/icons/ui.svg#code"></use></svg>
                                 <span class="setting-info">
                                     <span class="setting-description">Developed by</span>
                                     <span class="setting-label">Maruf Hasan</span>
                                 </span>
-                                <span class="material-symbols-outlined link-arrow" aria-hidden="true">arrow_outward</span>
+                                <svg class="pd-icon link-arrow" aria-hidden="true"><use href="/icons/ui.svg#arrow_outward"></use></svg>
                             </a>
                         </div>
 
@@ -306,11 +310,11 @@
 
                         <div class="about-actions">
                             <a href="https://github.com/Maruf-Hasan1789/peerdrop" id="aboutGithub" target="_blank" class="btn-secondary-pd">
-                                <span class="material-symbols-outlined">code</span>
+                                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#code"></use></svg>
                                 <span>GitHub</span>
                             </a>
                             <a href="mailto:marufhasan212@gmail.com" id="aboutSupport" class="btn-secondary-pd">
-                                <span class="material-symbols-outlined">mail</span>
+                                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#mail"></use></svg>
                                 <span>Contact support</span>
                             </a>
                         </div>
@@ -337,34 +341,34 @@
             <div class="modal-header-actions">
                 <button type="button" id="clear-history-btn" class="btn-ghost-pd btn-sm">Clear history</button>
                 <button type="button" class="icon-btn" id="close-transfer-history" title="Close" aria-label="Close history">
-                    <span class="material-symbols-outlined">close</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
                 </button>
             </div>
         </header>
 
         <div class="history-toolbar">
             <label class="search-field">
-                <span class="material-symbols-outlined" aria-hidden="true">search</span>
-                <input type="search" id="history-search" placeholder="Search files or devices" autocomplete="off" spellcheck="false">
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#search"></use></svg>
+                <input type="search" id="history-search" aria-label="Search transfer history" placeholder="Search files or devices" autocomplete="off" spellcheck="false">
             </label>
             <div class="tabs" role="tablist" aria-label="Filter history">
                 <button type="button" class="tab active" role="tab" data-history-filter="all" aria-selected="true">All</button>
-                <button type="button" class="tab" role="tab" data-history-filter="SENT" aria-selected="false">Sent</button>
-                <button type="button" class="tab" role="tab" data-history-filter="RECEIVED" aria-selected="false">Received</button>
+                <button type="button" class="tab" role="tab" tabindex="-1" data-history-filter="SENT" aria-selected="false">Sent</button>
+                <button type="button" class="tab" role="tab" tabindex="-1" data-history-filter="RECEIVED" aria-selected="false">Received</button>
             </div>
         </div>
 
-        <div class="history-body">
+        <div id="history-results" class="history-body" role="tabpanel" aria-labelledby="history-filter-all" tabindex="0">
             <div id="transfer-history-list" class="history-list"></div>
-            <div id="history-empty-msg" class="history-empty">
-                <span class="material-symbols-outlined">history</span>
+            <div id="history-empty-msg" class="history-empty" role="status">
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#history"></use></svg>
                 <p class="empty-title" id="history-empty-title">No transfer history yet</p>
                 <p class="empty-hint" id="history-empty-hint">Files you send and receive will be listed here.</p>
             </div>
         </div>
 
         <div id="history-confirm" class="confirm-bar" hidden>
-            <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#warning"></use></svg>
             <p>Delete all transfer history? This can't be undone.</p>
             <button type="button" class="btn-ghost-pd btn-sm" id="history-confirm-cancel">Cancel</button>
             <button type="button" class="btn-danger-pd btn-sm" id="history-confirm-delete">Delete</button>
@@ -398,7 +402,7 @@
         <footer class="modal-footer">
             <button type="button" class="btn-secondary-pd" id="deny-btn">Decline</button>
             <button type="button" class="btn-primary-pd" id="allow-btn">
-                <span class="material-symbols-outlined">download</span>
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#download"></use></svg>
                 <span id="allow-btn-label">Accept all</span>
             </button>
         </footer>
@@ -410,7 +414,7 @@
     <div class="modal modal-alert" role="alertdialog" aria-modal="true" aria-labelledby="connection-error-title" aria-describedby="connection-error-msg">
         <div class="alert-body">
             <div class="alert-icon" aria-hidden="true">
-                <span class="material-symbols-outlined">wifi_off</span>
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#wifi_off"></use></svg>
             </div>
             <div class="modal-heading">
                 <h2 class="modal-title" id="connection-error-title">Couldn't send files</h2>

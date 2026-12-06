@@ -20,14 +20,21 @@ const confirmDelete = document.getElementById("history-confirm-delete");
 let histories = [];
 let filter = "all";
 let query = "";
+let loadState = "loading";
 
 async function loadTransferHistory() {
+    loadState = "loading";
+    listEl.setAttribute("aria-busy", "true");
+    render();
     try {
         histories = (await GetTransferHistories()) || [];
+        loadState = "ready";
     } catch (e) {
         console.error("Failed to load transfer history", e);
         histories = [];
+        loadState = "error";
     }
+    listEl.setAttribute("aria-busy", "false");
     render();
 }
 
@@ -71,13 +78,13 @@ function rowHtml(item) {
     return `
         <div class="history-row">
             <span class="file-thumb tone-${type.tone}" aria-hidden="true">
-                <span class="material-symbols-outlined">${type.icon}</span>
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${type.icon}"></use></svg>
             </span>
             <div class="history-main">
                 <span class="history-filename" title="${escapeHtml(item.file_name)}">${escapeHtml(item.file_name || "—")}</span>
                 <span class="history-meta">
                     <span class="dir-tag ${sent ? "dir-send" : "dir-receive"}">
-                        <span class="material-symbols-outlined">${sent ? "arrow_upward" : "arrow_downward"}</span>
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${sent ? "arrow_upward" : "arrow_downward"}"></use></svg>
                         ${sent ? "Sent to" : "Received from"}
                     </span>
                     <span class="history-peer">${peer}</span>
@@ -120,18 +127,28 @@ function render() {
         : `${total} transfer${total === 1 ? "" : "s"} · ${sentCount} sent · ${total - sentCount} received`;
 
     emptyEl.hidden = visible.length > 0;
-    if (total === 0) {
+    if (loadState === "loading") {
+        summaryEl.textContent = "Loading history…";
+        emptyTitle.textContent = "Loading history…";
+        emptyHint.textContent = "";
+    } else if (loadState === "error") {
+        summaryEl.textContent = "History unavailable";
+        emptyTitle.textContent = "Couldn't load history";
+        emptyHint.textContent = "Close this window and open History to try again.";
+    } else if (total === 0) {
         emptyTitle.textContent = "No transfer history yet";
         emptyHint.textContent = "Files you send and receive will be listed here.";
     } else {
         emptyTitle.textContent = "No matches";
         emptyHint.textContent = q ? `Nothing matches "${query.trim()}".` : "Nothing in this view yet.";
     }
-    clearBtn.disabled = total === 0;
+    clearBtn.disabled = total === 0 || loadState !== "ready";
 }
 
 function hideConfirm() {
+    const restoreFocus = confirmBar.contains(document.activeElement);
     confirmBar.hidden = true;
+    if (restoreFocus) (clearBtn.disabled ? searchEl : clearBtn).focus();
 }
 
 historyToggle.addEventListener("click", () => {
@@ -154,12 +171,15 @@ searchEl.addEventListener("input", () => {
 });
 
 filterTabs.forEach(tab => {
+    tab.id = `history-filter-${tab.dataset.historyFilter}`;
+    tab.setAttribute("aria-controls", "history-results");
     tab.addEventListener("click", () => {
         filterTabs.forEach(t => {
             t.classList.toggle("active", t === tab);
             t.setAttribute("aria-selected", String(t === tab));
         });
         filter = tab.dataset.historyFilter;
+        document.getElementById("history-results").setAttribute("aria-labelledby", tab.id);
         render();
     });
 });
