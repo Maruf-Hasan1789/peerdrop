@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/utils"
@@ -45,13 +46,27 @@ func ToPeerDTO(p Peer) PeerDTO {
 	}
 }
 
-func NewPeerFromEntry(e *zeroconf.ServiceEntry) *Peer {
+// sameAs reports whether nothing the app uses has changed. The order of
+// addresses varies between announcements.
+func (p Peer) sameAs(q Peer) bool {
+	if p.UserName != q.UserName || p.Port != q.Port || p.Version != q.Version || len(p.Addresses) != len(q.Addresses) {
+		return false
+	}
+	for _, a := range p.Addresses {
+		if !slices.ContainsFunc(q.Addresses, a.Equal) {
+			return false
+		}
+	}
+	return true
+}
+
+func NewPeerFromEntry(e *zeroconf.ServiceEntry) Peer {
 	userName := parseUserName(e.Text)
 
 	if len(userName) == 0 {
 		userName = e.Instance
 	}
-	return &Peer{
+	return Peer{
 		ID:        peerID(e.Instance + e.Service + e.Domain),
 		Name:      e.Instance,
 		Addresses: append(e.AddrIPv4, e.AddrIPv6...),
@@ -87,16 +102,14 @@ func parseVersion(txt []string) string {
 	return "unknown"
 }
 
-func GetSelfPeer(port int) *Peer {
+func GetSelfPeer(port int) Peer {
 	instanceName := fmt.Sprintf("peerdrop-%s", utils.GetHostname())
-	serviceName := "_peerdrop._tcp"
-	domain := "local."
 
-	return &Peer{
-		ID:        peerID(instanceName + serviceName + domain),
+	return Peer{
+		ID:        peerID(instanceName + serviceType + serviceDomain),
 		Name:      instanceName,
 		Addresses: utils.GetLocalIps(),
 		Port:      port,
-		Version:   parseVersion([]string{"version=1"}),
+		Version:   "1",
 	}
 }

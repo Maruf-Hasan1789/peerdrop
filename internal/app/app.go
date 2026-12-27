@@ -27,7 +27,6 @@ type App struct {
 	history            history
 	pendingPermissions map[string]pendingPermission
 	mu                 sync.Mutex
-	selfPeer           *discovery.Peer
 
 	// sessions holds the outgoing session for each peer ID.
 	sessions   map[string]*session.PeerSession
@@ -48,12 +47,11 @@ type FileReceivePermissionResponse struct {
 	Files map[string]bool   `json:"files"`
 }
 
-func NewApp(d *discovery.Discovery, registry *transfer.Registry, selfPeer *discovery.Peer) *App {
+func NewApp(d *discovery.Discovery, registry *transfer.Registry) *App {
 	return &App{
 		discovery:          d,
 		transferRegistry:   registry,
 		pendingPermissions: make(map[string]pendingPermission),
-		selfPeer:           selfPeer,
 		sessions:           make(map[string]*session.PeerSession),
 	}
 }
@@ -78,6 +76,12 @@ func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
 	return s, ok
 }
 
+// HasSession reports whether there is an open connection to send to peerId.
+func (a *App) HasSession(peerId string) bool {
+	_, ok := a.getSession(peerId)
+	return ok
+}
+
 // removeSession forgets the session for peerId, but only if it is still s,
 // so a newer session to the same peer is never dropped by an old one.
 func (a *App) removeSession(peerId string, s *session.PeerSession) {
@@ -93,7 +97,7 @@ func (a *App) ListPeers() []discovery.PeerDTO {
 	result := make([]discovery.PeerDTO, 0, len(peers))
 
 	for _, p := range peers {
-		result = append(result, discovery.ToPeerDTO(*p))
+		result = append(result, discovery.ToPeerDTO(p))
 	}
 	return result
 }
@@ -118,16 +122,17 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 	selectedPeerSession, ok := a.getSession(peerId)
 	if !ok {
 
-		peerInfo := a.discovery.GetPeerById(peerId)
-		if peerInfo == nil {
+		peerInfo, known := a.discovery.GetPeerById(peerId)
+		if !known {
 			return fmt.Errorf("peer %v not found", peerId)
 		}
 
 		slog.Debug("connecting", "peer", peerInfo.Name)
 
 		dialer := &transport.Dialer{}
+		self := a.discovery.Self()
 
-		conn, err := dialer.Dial(a.ctx, *peerInfo, a.selfPeer)
+		conn, err := dialer.Dial(a.ctx, peerInfo, &self)
 
 		if err != nil {
 			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
@@ -158,7 +163,6 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 		a.removeSession(peerId, peerSession)
 
 		slog.Warn("cannot offer files", "peerId", peerId, "err", err)
-		a.discovery.RemovePeerById(peerId)
 		return err
 	}
 
@@ -256,7 +260,7 @@ func (a *App) currentSettings() Settings {
 }
 
 func (a *App) SaveSettings(updatedSettings *Settings) error {
-	return a.updateSettings(func(s *Settings) {
+	err := a.updateSettings(func(s *Settings) {
 		if s.IsPermissionRequiredToSendFiles != updatedSettings.IsPermissionRequiredToSendFiles {
 			// Changing it in Settings is a deliberate choice: no notice needed.
 			s.ReceiveNoticeAnswered = true
@@ -265,6 +269,11 @@ func (a *App) SaveSettings(updatedSettings *Settings) error {
 		s.UserName = updatedSettings.UserName
 		s.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
 	})
+	if err != nil {
+		return err
+	}
+	a.discovery.SetUserName(updatedSettings.UserName)
+	return nil
 }
 
 // AnswerReceiveNotice records the user's answer to the one-time notice about

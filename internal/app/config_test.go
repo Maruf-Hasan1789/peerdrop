@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 )
 
 // useTempConfig points the settings file at a temporary folder.
@@ -34,7 +36,7 @@ func appWithOldSettings(t *testing.T, ask bool) *App {
 	if s.ReceiveNoticeAnswered {
 		t.Fatal("old settings must count as unanswered")
 	}
-	return &App{settings: s}
+	return &App{settings: s, discovery: discovery.New(discovery.Peer{UserName: "x"})}
 }
 
 // check compares both the running app and the file on disk.
@@ -74,6 +76,9 @@ func TestNoticeDeclinedStaysOffAndAnswered(t *testing.T) {
 	check(t, a, false, true)
 	if got := a.currentSettings().UserName; got != "new" {
 		t.Errorf("user name %q, want new", got)
+	}
+	if got := a.discovery.Self().UserName; got != "new" {
+		t.Errorf("announced as %q, want new", got)
 	}
 }
 

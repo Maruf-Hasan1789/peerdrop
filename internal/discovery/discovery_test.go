@@ -1,0 +1,153 @@
+package discovery
+
+import (
+	"context"
+	"net"
+	"os"
+	"reflect"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+)
+
+type log struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (l *log) add(e string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+func (l *log) OnPeerAdded(p Peer)   { l.add("+" + p.ID + " " + p.UserName) }
+func (l *log) OnPeerRemoved(p Peer) { l.add("-" + p.ID) }
+func (l *log) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.events
+	l.events = nil
+	return e
+}
+
+func expect(t *testing.T, l *log, want ...string) {
+	t.Helper()
+	if got := l.take(); !reflect.DeepEqual(got, want) {
+		t.Errorf("observers got %q, want %q", got, want)
+	}
+}
+
+func ip(s string) net.IP { return net.ParseIP(s) }
+
+func TestPeersAreReportedOnceAndWhenTheyChange(t *testing.T) {
+	d, l := New(Peer{ID: "me"}), &log{}
+	d.AddObserver(l)
+	now := time.Now()
+
+	d.seen(Peer{ID: "me"}, now)
+	expect(t, l)
+	eren := Peer{ID: "a", UserName: "Eren", Port: 1, Addresses: []net.IP{ip("10.0.0.1"), ip("10.0.0.2")}}
+	d.seen(eren, now)
+	expect(t, l, "+a Eren")
+	eren.Addresses = []net.IP{ip("10.0.0.2"), ip("10.0.0.1")}
+	d.seen(eren, now)
+	expect(t, l)
+	eren.UserName = "Armin"
+	d.seen(eren, now)
+	expect(t, l, "+a Armin")
+	eren.Port = 2 // restarted
+	d.seen(eren, now)
+	expect(t, l, "+a Armin")
+	if p, _ := d.GetPeerById("a"); p.Port != 2 {
+		t.Errorf("port %d, want the new one", p.Port)
+	}
+}
+
+func TestSilentPeersAreRemovedUnlessConnected(t *testing.T) {
+	d, l := New(Peer{ID: "me"}), &log{}
+	d.AddObserver(l)
+	connected := true
+	d.InUse = func(id string) bool { return id == "busy" && connected }
+	start := time.Now()
+	for _, id := range []string{"busy", "gone", "here"} {
+		d.seen(Peer{ID: id}, start)
+	}
+	d.seen(Peer{ID: "here"}, start.Add(time.Minute))
+	l.take()
+
+	d.expire(start.Add(30 * time.Second))
+	expect(t, l, "-gone")
+	connected = false
+	d.expire(start.Add(30 * time.Second))
+	expect(t, l, "-busy")
+	if ps := d.GetPeers(); len(ps) != 1 || ps[0].ID != "here" {
+		t.Errorf("left with %v", ps)
+	}
+	d.seen(Peer{ID: "gone", UserName: "x"}, start.Add(time.Minute))
+	expect(t, l, "+gone x")
+}
+
+func TestRename(t *testing.T) {
+	d := New(Peer{ID: "me", Name: "host", UserName: "Old"})
+	d.SetUserName("New")
+	d.SetUserName("Newer") // must not block without a reader
+	if got := d.Self().UserName; got != "Newer" {
+		t.Errorf("name %q", got)
+	}
+	d.SetUserName("")
+	if got := d.Self().UserName; got != "host" {
+		t.Errorf("empty name became %q, want the device name", got)
+	}
+}
+
+// TestOnRealNetwork uses mDNS on this machine's network, so it only runs on
+// request: PEERDROP_NET_TEST=1 go test ./internal/discovery -run RealNetwork -v
+func TestOnRealNetwork(t *testing.T) {
+	if os.Getenv("PEERDROP_NET_TEST") == "" {
+		t.Skip("set PEERDROP_NET_TEST=1 to run")
+	}
+	before := runtime.NumGoroutine()
+	device := func(name string, port int) (*Discovery, func()) {
+		d := New(Peer{ID: peerID(name + serviceType + serviceDomain), Name: name, UserName: name, Port: port, Version: "1"})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { d.Run(ctx); close(done) }()
+		return d, func() { cancel(); <-done }
+	}
+	waitFor := func(what string, limit time.Duration, ok func() bool) {
+		t.Helper()
+		start := time.Now()
+		for !ok() {
+			if time.Since(start) > limit {
+				t.Fatalf("%s: not within %v", what, limit)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Logf("%s after %v", what, time.Since(start).Round(10*time.Millisecond))
+	}
+	a, stopA := device("peerdrop-test-a.local", 1001)
+	b, stopB := device("peerdrop-test-b", 1002)
+	name := func(d *Discovery, id string) string { p, _ := d.GetPeerById(id); return p.UserName }
+	waitFor("found each other", 25*time.Second, func() bool {
+		return name(a, b.Self().ID) != "" && name(b, a.Self().ID) != ""
+	})
+	b.SetUserName("Renamed")
+	waitFor("new name", 5*time.Second, func() bool { return name(a, b.Self().ID) == "Renamed" })
+	if testing.Short() {
+		stopB()
+		stopA()
+		return
+	}
+	time.Sleep(scanTime + time.Second) // still there after another scan
+	if name(a, b.Self().ID) == "" {
+		t.Error("lost a device that is still there")
+	}
+	stopB()
+	waitFor("noticed it left", silentFor+scanTime+5*time.Second, func() bool { return name(a, b.Self().ID) == "" })
+	if name(a, a.Self().ID) != "" {
+		t.Error("listed itself")
+	}
+	stopA()
+	waitFor("cleaned up", 3*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+}

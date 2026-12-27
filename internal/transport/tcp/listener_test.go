@@ -21,7 +21,7 @@ func startServer(t *testing.T) (*Listener, *discovery.Peer, chan Connection, cha
 	got := make(chan Connection, 4)
 	stopped := make(chan struct{})
 	go func() {
-		l.Serve(context.Background(), self, func(c Connection) {
+		l.Serve(context.Background(), func() discovery.Peer { return *self }, func(c Connection) {
 			if c == nil {
 				t.Error("handle called with a nil connection")
 			}
