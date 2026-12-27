@@ -370,7 +370,10 @@ document.addEventListener('click', () => {
     toggle.classList.remove('is-open');
 });
 
+EventsOn("transfer-unanswered", () => {
+    showToast("No answer", "Nobody accepted the files on the other device. Try sending them again.", "error");
+});
+
 EventsOn("transfer-permission-denied", () => {
-    console.log("Here transfer permission in frontend")
     showToast("Transfer declined", "The receiving device didn't accept the files.", "error");
 });

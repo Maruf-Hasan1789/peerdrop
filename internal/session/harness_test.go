@@ -35,6 +35,7 @@ type testPeer struct {
 
 	// accept decides which offered roots to take; nil takes everything.
 	accept func(name string) bool
+	silent bool // the user does not answer
 }
 
 func (p *testPeer) record(entry string) {
@@ -109,6 +110,10 @@ func (p *testPeer) answer(transferId string, roots []*pb.RootEntry) {
 	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK}
 	var allowed []string
 	p.mu.Lock()
+	if p.silent {
+		p.mu.Unlock()
+		return
+	}
 	for _, r := range roots {
 		ok := p.accept == nil || p.accept(r.GetName())
 		if ok {

@@ -8,10 +8,35 @@ const receivingTransfers = new Map();
 
 
 
+// Unanswered requests, oldest first. The first one is on screen.
+const requests = [];
+
 EventsOn("permission-request", (senderInfo) => {
-    console.log(senderInfo);
-    showPermissionPopup(senderInfo)
+    requests.push(senderInfo);
+    if (requests.length === 1) showPermissionPopup(senderInfo);
 });
+
+EventsOn("permission-expired", ({transfer_id, user_name, reason}) => {
+    if (!finishRequest(transfer_id)) return;
+    const who = user_name || "a device";
+    if (reason === "disconnected") {
+        showToast("Request cancelled", `The connection to ${who} was lost.`, "info");
+    } else {
+        showToast("Request expired", `The files from ${who} were declined because nobody answered.`, "info");
+    }
+});
+
+/** Takes a request off the queue and shows the next one, if any. */
+function finishRequest(transferId) {
+    const index = requests.findIndex(r => r.transfer_id === transferId);
+    if (index === -1) return false;
+    requests.splice(index, 1);
+    if (index === 0) {
+        closeModal("permission-modal");
+        if (requests.length > 0) showPermissionPopup(requests[0]);
+    }
+    return true;
+}
 
 const PermissionMode = {
     Unspecified: 0,
@@ -30,6 +55,7 @@ function showPermissionPopup(sender) {
     const acceptLabel = document.getElementById("allow-btn-label");
     const declineBtn = document.getElementById("deny-btn");
     const files = sender.files || [];
+    declineBtn.disabled = false;
     const senderName = sender.user_name || "A device";
     const totalBytes = files.reduce((sum, f) => sum + Number(f.file_size || 0), 0);
     const plural = (n) => `${n} file${n === 1 ? "" : "s"}`;
@@ -99,13 +125,11 @@ function showPermissionPopup(sender) {
         acceptBtn.disabled = true;
         declineBtn.disabled = true;
         ReceiveFilePermission(sender.id, sender.transfer_id, state)
-            .then(() => closeModal(modal))
             .catch(err => {
                 console.error("Failed to send permission:", err);
                 showToast("Couldn't answer the request", "The sender may have disconnected.", "error");
-                closeModal(modal);
             })
-            .finally(() => { declineBtn.disabled = false; refresh(); });
+            .finally(() => finishRequest(sender.transfer_id));
     }
 
     // .onclick overwrites handlers left by a previous request
