@@ -50,6 +50,17 @@ go test -race ./...
 cd frontend && npm run lint
 ```
 
+### Fuzzing
+
+Code that reads data from other devices has fuzz tests. `go test` runs their
+examples; run one at a time to search for new failures:
+
+```bash
+go test ./internal/transport/tcp -run '^$' -fuzz FuzzReceive -fuzztime 1m
+go test ./internal/session -run '^$' -fuzz FuzzSanitizeNames -fuzztime 1m
+go test ./internal/session -run '^$' -fuzz FuzzMessages -fuzztime 1m
+```
+
 ---
 
 
