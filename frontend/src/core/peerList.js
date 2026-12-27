@@ -1,6 +1,6 @@
 import {EventsOn} from "../../wailsjs/runtime";
 import {ListPeers} from "../../wailsjs/go/app/App";
-import {cancelTransfer, clearReceiverSelection, ongoingTransfers, receiverSelect} from "../transfer/sender";
+import {clearReceiverSelection, receiverSelect} from "../transfer/sender";
 import {escapeHtml, hueOf, initialsOf} from "../utils/utils";
 
 const peerListEl = document.getElementById("peer-list");
@@ -12,25 +12,18 @@ EventsOn("peer-connected", (peer) => {
     console.log("Peer Added from frontend")
     peersMap.set(peer.id, peer);
     updatePeerListUI();
+    if (receiverSelect.value === peer.id) renderSelectedPeer(peer); // it may have a new name
     console.log("Peer " + peer)
     console.log(`[CONNECTED] ${peer.user_name} (${peer.id}) : ${peer.port}`);
 });
 
-EventsOn("peer-disconnected", async (peer) => {
+EventsOn("peer-disconnected", (peer) => {
     console.log(`[DISCONNECTED] ${peer.user_name} (${peer.id})`);
 
-    // Cancel all transfers belonging to this peer
-    for (const [transferId, transfer] of ongoingTransfers) {
-        if (transfer.peerId === peer.id) {
-            cancelTransfer(transferId, "peer-disconnected");
-        }
-    }
-
+    // Running transfers report their own failures.
     peersMap.delete(peer.id);
-    clearReceiverSelection();
-
-    await sleep(1000);
-    await fetchPeers();
+    if (receiverSelect.value === peer.id) clearReceiverSelection();
+    updatePeerListUI();
 });
 
 // Local Map to store peers
@@ -118,12 +111,10 @@ function renderSelectedPeer(peer) {
     document.getElementById("clear-selection").style.display = "flex";
 }
 
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms))
-}
-
 document.addEventListener("DOMContentLoaded", () => {
     refreshBtn?.addEventListener("click", fetchPeers);
 });
 
 updatePeerListUI();
+// Devices found before the page was ready.
+fetchPeers();

@@ -17,8 +17,6 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 )
 
-var wailsApp *app.App
-
 //go:embed all:frontend/dist
 var assets embed.FS
 
@@ -39,9 +37,6 @@ func fatal(msg string, err error) {
 func main() {
 	setupLogging()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	listener, err := transport.NewListener()
 
 	if err != nil {
@@ -54,57 +49,19 @@ func main() {
 		fatal("listener has no port", nil)
 	}
 
-	selfPeer := discovery.GetSelfPeer(port)
-
-	d := discovery.New()
-
 	settings, err := app.LoadOrCreateSettings()
-
 	if err != nil {
 		fatal("cannot load settings", err)
 	}
-	var userName string
 
-	if settings.UserName == "" {
-		userName = selfPeer.Name
-	} else {
-		userName = settings.UserName
-	}
-
-	selfPeer.UserName = userName
-	//start registering
-	go func() {
-		err := d.Register(ctx, selfPeer, userName)
-		if err != nil {
-			slog.Error("cannot announce this device", "err", err)
-			cancel()
-		}
-	}()
-
-	//start browsing
-	go func() {
-
-		err := d.Browse(ctx, *selfPeer)
-		if err != nil {
-			slog.Error("cannot browse for devices", "err", err)
-			cancel()
-		}
-
-		ticker := time.NewTicker(30 * time.Second)
-		for range ticker.C {
-			err := d.Browse(ctx, *selfPeer)
-			if err != nil {
-				slog.Error("cannot browse for devices", "err", err)
-				cancel()
-			}
-		}
-
-	}()
-
-	transferRegistry := transfer.NewRegistry()
-
-	wailsApp = app.NewApp(d, transferRegistry, selfPeer)
+	d := discovery.New(discovery.GetSelfPeer(port))
+	d.SetUserName(settings.UserName)
+	wailsApp := app.NewApp(d, transfer.NewRegistry())
 	d.AddObserver(wailsApp)
+	d.InUse = wailsApp.HasSession
+
+	discoveryCtx, stopDiscovery := context.WithCancel(context.Background())
+	discoveryDone := make(chan struct{})
 
 	err = wails.Run(&options.App{
 		Title:  "PeerDrop",
@@ -113,7 +70,19 @@ func main() {
 		OnStartup: func(ctx context.Context) {
 			wailsApp.Startup(ctx, settings)
 
-			go listener.Serve(ctx, selfPeer, wailsApp.HandleConnection)
+			go listener.Serve(ctx, d.Self, wailsApp.HandleConnection)
+			go func() {
+				defer close(discoveryDone)
+				d.Run(discoveryCtx)
+			}()
+		},
+		OnShutdown: func(context.Context) {
+			// Give discovery a moment to say goodbye to the network.
+			stopDiscovery()
+			select {
+			case <-discoveryDone:
+			case <-time.After(2 * time.Second):
+			}
 		},
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop:     true,
@@ -128,7 +97,5 @@ func main() {
 	})
 	if err != nil {
 		slog.Error("app stopped with an error", "err", err)
-		cancel()
 	}
-
 }

@@ -24,15 +24,10 @@ func (a *App) emit(name string, data any) {
 	}
 }
 
-// peerGone tells the frontend a peer disconnected and ends its session.
-func (a *App) peerGone(s *session.PeerSession) {
+// connectionLost ends the session. The peer stays listed: it is often still
+// there, and discovery removes it if it is not.
+func (a *App) connectionLost(s *session.PeerSession) {
 	peer := s.GetPeerInfo()
-	a.discovery.RemovePeerById(peer.ID)
-	a.emit("peer-disconnected", map[string]interface{}{
-		"user_name": peer.UserName,
-		"id":        peer.ID,
-		"port":      peer.Port,
-	})
 	// Close, not Stop: this runs on the session's read loop, and Stop would
 	// wait for that loop to finish.
 	if err := s.Close(); err != nil {
@@ -104,7 +99,7 @@ func (e outgoingEvents) Disconnected(s *session.PeerSession) {
 	peer := s.GetPeerInfo()
 	slog.Info("peer disconnected", "peer", peer.Name)
 	e.app.removeSession(peer.ID, s)
-	e.app.peerGone(s)
+	e.app.connectionLost(s)
 }
 
 // incomingEvents handles sessions a peer opened, which only receive.
@@ -194,5 +189,5 @@ func (e incomingEvents) Disconnected(s *session.PeerSession) {
 			})
 		}
 	}
-	e.app.peerGone(s)
+	e.app.connectionLost(s)
 }

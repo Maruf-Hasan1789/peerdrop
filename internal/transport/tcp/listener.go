@@ -31,8 +31,9 @@ func NewListener() (*Listener, error) {
 // Serve accepts connections until the listener is closed. Each connection
 // does its hello exchange on its own goroutine, so a slow or silent client
 // never delays others; handle is called with every connection that
-// completes the exchange.
-func (listener *Listener) Serve(ctx context.Context, selfPeer *discovery.Peer, handle func(Connection)) {
+// completes the exchange. self is asked each time, so a new name is used at
+// once.
+func (listener *Listener) Serve(ctx context.Context, self func() discovery.Peer, handle func(Connection)) {
 	pending := make(chan struct{}, maxPendingHandshakes)
 	backoff := 100 * time.Millisecond
 
@@ -64,7 +65,8 @@ func (listener *Listener) Serve(ctx context.Context, selfPeer *discovery.Peer, h
 		}
 
 		go func() {
-			conn, err := acceptHandshake(ctx, raw, selfPeer)
+			selfPeer := self()
+			conn, err := acceptHandshake(ctx, raw, &selfPeer)
 			<-pending
 			if err != nil {
 				slog.Warn("hello failed", "from", raw.RemoteAddr(), "err", err)

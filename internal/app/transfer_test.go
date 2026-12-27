@@ -46,8 +46,8 @@ func (l *uiLog) wait(t *testing.T, name string) any {
 
 func newTestApp(t *testing.T, name string, ask bool) (*App, *uiLog) {
 	t.Helper()
-	self := &discovery.Peer{ID: name + "-id", Name: name, UserName: name + " name", Version: "1"}
-	a := NewApp(discovery.New(), transfer.NewRegistry(), self)
+	self := discovery.Peer{ID: name + "-id", Name: name, UserName: name + " name", Version: "1"}
+	a := NewApp(discovery.New(self), transfer.NewRegistry())
 	a.ctx = context.Background()
 	a.settings = &Settings{DownloadPath: t.TempDir(), IsPermissionRequiredToSendFiles: ask}
 	l := &uiLog{}
@@ -67,13 +67,13 @@ func connectApps(t *testing.T, sender, receiver *App) *session.PeerSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go l.Serve(context.Background(), receiver.selfPeer, receiver.HandleConnection)
+	go l.Serve(context.Background(), receiver.discovery.Self, receiver.HandleConnection)
 	t.Cleanup(func() { l.Close() })
 
-	target := *receiver.selfPeer
+	target, self := receiver.discovery.Self(), sender.discovery.Self()
 	target.Port = l.GetPort()
 	target.Addresses = []net.IP{net.IPv4(127, 0, 0, 1)}
-	conn, err := (&transport.Dialer{}).Dial(context.Background(), target, sender.selfPeer)
+	conn, err := (&transport.Dialer{}).Dial(context.Background(), target, &self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestSendingAndReceivingUpdatesTheFrontend(t *testing.T) {
 	useTempConfig(t)
 	sender, senderUI := newTestApp(t, "sender", true)
 	receiver, receiverUI := newTestApp(t, "receiver", true)
-	s := connectApps(t, sender, receiver)
+	connectApps(t, sender, receiver)
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
@@ -146,11 +146,6 @@ func TestSendingAndReceivingUpdatesTheFrontend(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(receiver.settings.DownloadPath, "notes.txt")); string(got) != "hello" {
 		t.Errorf("received %q, %v", got, err)
 	}
-
-	// Losing the connection drops the session, so the next send reconnects.
-	_ = s.Close()
-	wantFields(t, "peer-disconnected", receiverUI.wait(t, "peer-disconnected"), map[string]string{
-		"id": "sender-id", "user_name": "sender name"})
 }
 
 func TestFilesAreTakenWithoutAskingWhenAskingIsOff(t *testing.T) {
