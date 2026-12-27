@@ -31,8 +31,6 @@ type chunkedFile struct {
 	chunkSize      int
 	receivedCount  int64
 	receivedChunks map[int]bool
-	status         string
-	lastEmit       time.Time
 	rootId         string
 	path           string // where the file is being saved
 	done           bool   // all chunks written and the file closed
@@ -48,10 +46,6 @@ type PeerSession struct {
 
 	done      chan struct{}
 	closeOnce sync.Once
-
-	//session metadata
-	connectedAt time.Time
-	lastSeen    time.Time
 
 	//event listeners
 	onDisconnected        func(peer discovery.Peer)
@@ -69,7 +63,6 @@ type PeerSession struct {
 	handlers               map[pb.MessageType]func(msg *pb.Message, payload []byte, downloadPath string)
 	fileSendingPermissions map[string]chan *pb.Control
 	mu                     sync.Mutex
-	activeTransfers        map[string]context.CancelFunc
 
 	rootEntries           map[string]*pb.RootEntry
 	rootReceivingProgress map[string]*RootProgress
@@ -117,9 +110,7 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		peer:                   conn.PeerInfo(),
 		config:                 config,
 		done:                   make(chan struct{}),
-		connectedAt:            time.Now(),
 		handlers:               make(map[pb.MessageType]func(msg *pb.Message, payload []byte, downloadPath string)),
-		lastSeen:               time.Now(),
 		fileSendingPermissions: make(map[string]chan *pb.Control),
 		rootEntries:            make(map[string]*pb.RootEntry),
 		rootReceivingProgress:  make(map[string]*RootProgress),
@@ -255,7 +246,6 @@ func (p *PeerSession) handleMessage(header []byte, payload []byte, downloadPath 
 
 func (p *PeerSession) handleControl(msg *pb.Message, payload []byte, downloadPath string) {
 
-	//log.Printf("Handling Control %v\n", msg)
 	control := msg.GetControl()
 	action := control.GetAction()
 
@@ -290,12 +280,6 @@ func (p *PeerSession) Send(msg *pb.Message, payload []byte) error {
 	return p.conn.Send(header, payload)
 }
 
-type FileResult struct {
-	FileId   string
-	FileName string
-	Error    error
-}
-
 func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	permCh := p.waitForPermission(transferId)
 	rootEntries, rootPaths := getRootEntriesFromFilePaths(filePaths)
@@ -320,24 +304,16 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	select {
 	case control := <-permCh:
 		if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_NONE {
-			//log.Printf("Permission is denied\n")
 
 			if p.onTransferPermissionDenied != nil {
 				p.onTransferPermissionDenied(p.peer.ID, transferId, rootEntries)
 			}
 		} else if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_ALL {
-			//var wg sync.WaitGroup
-			//startingTime := time.Now()
 			for _, rootEntry := range rootEntries {
-				//wg.Add(1)
 				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
-			//wg.Wait()
-			//totalTime := time.Since(startingTime).Seconds()
-			//log.Printf("Here total time %v seconds\n", totalTime)
 		} else {
-			//log.Printf("Partial Permission is allowed\n")
 
 			allowedRootID := make(map[string]bool)
 
@@ -349,23 +325,16 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 				}
 			}
 
-			//var wg sync.WaitGroup
-			//startingTime := time.Now()
 			for _, rootEntry := range rootEntries {
 
 				isAllowed, ok := allowedRootID[rootEntry.GetId()]
 				if !ok || !isAllowed {
 					continue
 				}
-				//wg.Add(1)
 				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
 
-			//wg.Wait()
-			//totalTime := time.Since(startingTime).Seconds()
-			//log.Printf("Here total time %v seconds\n", totalTime)
-			//close(fileResultCh)
 		}
 	case <-ctx.Done():
 		p.forgetPermission(transferId)
@@ -427,7 +396,6 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 		filePath = filepath.Join(rootPath, fileMeta.Path)
 	}
 
-	//log.Printf("File Path of rootEntry Type = %v rootPath = %v FileMetaPath = %v\n filePath = %v\n", rootEntry.Type, rootPath, fileMeta.Path, filePath)
 	f, err := os.Open(filePath)
 
 	if err != nil {
@@ -668,7 +636,6 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 	finalHash := hash.Sum(nil)
 	receivedChecksum := hex.EncodeToString(finalHash)
-	//log.Printf("Calculated CheckSum %v Received Checksum %v\n", receivedChecksum, chunk.GetChecksum())
 	if receivedChecksum == chunk.GetChecksum() {
 		offset := chunk.GetOffset()
 		_, err := f.file.WriteAt(payload, offset)
@@ -711,7 +678,6 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	}
 
 	if complete {
-		//log.Printf("File: %v is received successfully\n", fileName)
 		fileInfo, err := f.file.Stat()
 		if err != nil {
 			log.Printf("Error getting file size %v\n", err)
@@ -760,7 +726,6 @@ func (p *PeerSession) GetPeerInfo() discovery.Peer {
 }
 
 func (p *PeerSession) handleDisconnect(err error) {
-	//log.Printf("Peer disconnected during reading %v %v\n", p.peer.Name, err)
 
 	if p.onDisconnected != nil {
 		log.Printf("Peer On Disconnected Provided: %v\n", p.peer.Name)
@@ -799,8 +764,6 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 				fileMeta:       file,
 				receivedCount:  0,
 				receivedChunks: make(map[int]bool),
-				status:         "Initiated",
-				lastEmit:       time.Now(),
 				rootId:         rootEntry.GetId(),
 			}
 		}

@@ -61,15 +61,6 @@ func main() {
 			log.Printf("Error registering peer: %v", err)
 			cancel()
 		}
-		/*ticker := time.NewTicker(30 * time.Second)
-		for range ticker.C {
-			if err := d.Register(ctx, selfPeer, userName); err != nil {
-				log.Println(err)
-				cancel()
-			}
-		}
-
-		*/
 	}()
 
 	//start browsing
@@ -99,11 +90,6 @@ func main() {
 
 	wailsApp = app.NewApp(d, transferRegistry, selfPeer)
 	d.AddObserver(wailsApp)
-
-	//permissionManager := app.NewPermissionManager(settings)
-	//handshakeOptions := &protocol.HandshakeOptions{
-	//	PermissionFunc: permissionManager.Request,
-	//}
 
 	err = wails.Run(&options.App{
 		Title:  "PeerDrop",

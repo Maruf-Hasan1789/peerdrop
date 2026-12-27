@@ -11,22 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type PermissionResponse struct {
-	Allowed bool
-	Code    PermissionCode
-	Message string
-}
-
-type PermissionCode int
-
-const (
-	PermOK PermissionCode = iota
-	PermDeniedByUser
-	PermPolicyDenied
-	PermVersionMismatch
-	PermBusy
-)
-
 func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) error {
 	log.Printf("Here in handshake\n")
 	_ = conn.conn.SetDeadline(time.Now().Add(30 * time.Second))

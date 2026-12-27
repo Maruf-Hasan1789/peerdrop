@@ -11,8 +11,6 @@ import (
 func (d *Discovery) Browse(ctx context.Context, selfPeer Peer) error {
 	time.Sleep(10 * time.Second)
 
-	//log.Printf("Started browsing")
-
 	ifaces, err := getSecureLANInterfaces()
 
 	if err != nil {

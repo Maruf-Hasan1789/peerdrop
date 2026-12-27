@@ -17,20 +17,7 @@ func NewRegistry() *Registry {
 	}
 }
 
-func (r *Registry) PauseAllByPeerId(peerId string) {
-	//log.Printf("Pausing by peer %s", peerId)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for _, t := range r.byPeer[peerId] {
-		if t.Status == InProgress {
-			t.Status = Paused
-		}
-	}
-}
-
 func (r *Registry) AddTransferredFile(peerId string, transferId, rootId string, rootName string, status Status, transferredBytes int64, totalBytes int64, direction Direction) *Transfer {
-	//log.Printf("Add file when receiving \n")
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -55,7 +42,6 @@ func (r *Registry) AddTransferredFile(peerId string, transferId, rootId string, 
 }
 
 func (r *Registry) RemoveFileRegistryUponCompletion(peerId string, rootId string) {
-	//log.Printf("Remove file receiving upon completion\n")
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.byRootId, rootId)
