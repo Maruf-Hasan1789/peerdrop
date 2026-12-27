@@ -14,6 +14,11 @@ type Settings struct {
 	UserName                        string `json:"user_name"`
 	DownloadPath                    string `json:"download_path"`
 	IsPermissionRequiredToSendFiles bool   `json:"is_permission_required_to_send_files"`
+
+	// ReceiveNoticeAnswered is set once the user has chosen whether to be
+	// asked before receiving. Files written before that choice existed lack
+	// it, and those users get a one-time notice if asking is off.
+	ReceiveNoticeAnswered bool `json:"receive_notice_answered"`
 }
 
 func LoadOrCreateSettings() (*Settings, error) {
@@ -29,9 +34,13 @@ func LoadOrCreateSettings() (*Settings, error) {
 
 	if _, err = os.Stat(*settingsFile); os.IsNotExist(err) {
 		settings = &Settings{
-			UserName:                        getHostUserName(),
-			DownloadPath:                    filepath.Join(os.Getenv("HOME"), "Downloads"),
-			IsPermissionRequiredToSendFiles: false,
+			UserName:     getHostUserName(),
+			DownloadPath: filepath.Join(os.Getenv("HOME"), "Downloads"),
+			// Ask before receiving by default: otherwise anyone on the network
+			// can write files to this disk without the user knowing.
+			IsPermissionRequiredToSendFiles: true,
+			// Already on, so there is nothing to warn about later.
+			ReceiveNoticeAnswered: true,
 		}
 
 		data, err := json.MarshalIndent(settings, "", "  ")

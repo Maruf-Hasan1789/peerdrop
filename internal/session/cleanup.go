@@ -33,15 +33,17 @@ func (p *PeerSession) forgetCreated(rootId string) {
 // anything else is left alone. Nothing is ever deleted by a name supplied by
 // the sender.
 func (p *PeerSession) DiscardIncomingRoot(rootId string) {
-	for key, f := range incomingFiles {
+	p.incomingMu.Lock()
+	for key, f := range p.incoming {
 		if f.rootId != rootId {
 			continue
 		}
 		if f.file != nil {
 			_ = f.file.Close()
 		}
-		delete(incomingFiles, key)
+		delete(p.incoming, key)
 	}
+	p.incomingMu.Unlock()
 
 	p.createdMu.Lock()
 	paths := p.created[rootId]

@@ -100,6 +100,19 @@
         </header>
 
         <div class="workspace-body">
+            <!-- One-time notice for people who receive files without being asked -->
+            <section id="receive-notice" class="notice" aria-labelledby="receive-notice-title" hidden>
+                <span class="notice-icon material-symbols-outlined" aria-hidden="true">shield</span>
+                <div class="notice-text">
+                    <h2 id="receive-notice-title" class="notice-title">Anyone on your network can send you files without asking</h2>
+                    <p class="notice-hint">You can change this any time in Settings.</p>
+                </div>
+                <div class="notice-actions">
+                    <button type="button" id="receive-notice-keep" class="btn-ghost-pd">Keep as is</button>
+                    <button type="button" id="receive-notice-ask" class="btn-primary-pd">Ask me first</button>
+                </div>
+            </section>
+
             <!-- Composer: drop zone + selected files -->
             <section class="composer">
                 <div id="drop-zone" class="drop-zone">

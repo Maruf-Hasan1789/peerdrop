@@ -22,12 +22,17 @@ import (
 type App struct {
 	ctx                context.Context
 	discovery          *discovery.Discovery
-	settings           *Settings
+	settings           *Settings // guarded by settingsMu
+	settingsMu         sync.Mutex
 	permissionManager  *PermissionManager
 	transferRegistry   *transfer.Registry
 	pendingPermissions map[string]pendingPermission
 	mu                 sync.Mutex
 	selfPeer           *discovery.Peer
+
+	// sessions holds the outgoing session for each peer ID.
+	sessions   map[string]*session.PeerSession
+	sessionsMu sync.Mutex
 }
 
 type pendingPermission struct {
@@ -45,12 +50,15 @@ func NewApp(d *discovery.Discovery, registry *transfer.Registry, selfPeer *disco
 		transferRegistry:   registry,
 		pendingPermissions: make(map[string]pendingPermission),
 		selfPeer:           selfPeer,
+		sessions:           make(map[string]*session.PeerSession),
 	}
 }
 
 func (a *App) Startup(ctx context.Context, settings *Settings) {
 	a.ctx = ctx
+	a.settingsMu.Lock()
 	a.settings = settings
+	a.settingsMu.Unlock()
 	//a.permissionManager = permissionManager
 	_, err := loadOrCreateTransferHistory()
 
@@ -79,7 +87,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 
 	p.OnDisconnected(func(peer discovery.Peer) {
-		delete(peerSessions, p.ID)
+		a.removeSession(peer.ID, p)
 		log.Printf("Here in disconnect app.go line 74\n")
 		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
@@ -91,7 +99,9 @@ func (a *App) bindSession(p *session.PeerSession) {
 				"port":      peer.Port,
 			})
 
-			err := p.Stop()
+			// Close, not Stop: this callback runs on the session's read loop,
+			// and Stop would wait for that loop to finish.
+			err := p.Close()
 
 			if err != nil {
 				log.Printf("Error stopping peer: %v", err)
@@ -99,7 +109,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 			}
 		}
 
-		delete(peerSessions, p.ID)
+		a.removeSession(peer.ID, p)
 	})
 
 	p.OnTransferStart(func(peerId string, transferId string, rootId string, rootName string) {
@@ -149,7 +159,7 @@ func (a *App) bindSession(p *session.PeerSession) {
 
 	p.OnTransferError(func(peerId string, transferId string, rootId string, rootName string, err error) {
 		log.Printf("Here on event handler on Transfer Error\n")
-		delete(peerSessions, peerId)
+		a.removeSession(peerId, p)
 
 		log.Printf("Emitting Events\n")
 
@@ -194,12 +204,28 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 }
 
-var peerSessions = make(map[string]*session.PeerSession)
-
 func (a *App) RegisterSession(peerSession *session.PeerSession) {
-	log.Printf("Here is register session\n")
-	peerSessions[peerSession.GetPeerInfo().ID] = peerSession
+	a.sessionsMu.Lock()
+	a.sessions[peerSession.GetPeerInfo().ID] = peerSession
+	a.sessionsMu.Unlock()
 	a.bindSession(peerSession)
+}
+
+func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	s, ok := a.sessions[peerId]
+	return s, ok
+}
+
+// removeSession forgets the session for peerId, but only if it is still s,
+// so a newer session to the same peer is never dropped by an old one.
+func (a *App) removeSession(peerId string, s *session.PeerSession) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	if a.sessions[peerId] == s {
+		delete(a.sessions, peerId)
+	}
 }
 
 func (a *App) ListPeers() []discovery.PeerDTO {
@@ -232,10 +258,9 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 	log.Printf("Here in send file to peer\n")
 	log.Printf("Enter App SendFileToPeer %v FilePath %v\n", peerId, filePaths)
 
-	selectedPeerSession, ok := peerSessions[peerId]
+	selectedPeerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer Session does not exist\n")
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
+		log.Printf("No session for peer %v yet, connecting\n", peerId)
 
 		peerInfo := a.discovery.GetPeerById(peerId)
 		if peerInfo == nil {
@@ -255,7 +280,7 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config)
 
-		selectedPeerSession.Start(a.settings.DownloadPath)
+		selectedPeerSession.Start(a.currentSettings().DownloadPath)
 		log.Printf("Here before registering session\n")
 		a.RegisterSession(selectedPeerSession)
 	}
@@ -275,7 +300,7 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 
 	if err != nil {
 		_ = peerSession.Stop()
-		delete(peerSessions, peerId)
+		a.removeSession(peerId, peerSession)
 
 		//runtime.EventsEmit(a.ctx, "peer-disconnected", selectedPeerSession.)
 		log.Printf("Peer disconnected %v\n During sending", peerId)
@@ -343,35 +368,65 @@ func (a *App) GetSettings() (*Settings, error) {
 	return settings, nil
 }
 
-func (a *App) SaveSettings(updatedSettings *Settings) error {
-	log.Printf("Saving settings file %v\n", updatedSettings.IsPermissionRequiredToSendFiles)
+// updateSettings applies change to the saved settings, writes them, and makes
+// them current for the running app, so a change takes effect without a
+// restart.
+func (a *App) updateSettings(change func(*Settings)) error {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+
 	settings, err := a.GetSettings()
 	if err != nil {
 		return err
 	}
+	change(settings)
 
-	settings.DownloadPath = updatedSettings.DownloadPath
-	settings.UserName = updatedSettings.UserName
-	settings.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
-
-	data, err := json.MarshalIndent(updatedSettings, "", "  ")
+	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
 	settingsFilePath, err := getSettingsFilePath()
-
 	if err != nil {
 		return err
 	}
-
-	err = os.WriteFile(*settingsFilePath, data, 0600)
-
-	if err != nil {
+	if err := os.WriteFile(*settingsFilePath, data, 0600); err != nil {
 		log.Printf("Error while writing settings file %v\n", err)
 		return err
 	}
 
+	a.settings = settings
 	return nil
+}
+
+// currentSettings returns a copy of the settings in effect.
+func (a *App) currentSettings() Settings {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return *a.settings
+}
+
+func (a *App) SaveSettings(updatedSettings *Settings) error {
+	return a.updateSettings(func(s *Settings) {
+		if s.IsPermissionRequiredToSendFiles != updatedSettings.IsPermissionRequiredToSendFiles {
+			// Changing it in Settings is a deliberate choice: no notice needed.
+			s.ReceiveNoticeAnswered = true
+		}
+		s.DownloadPath = updatedSettings.DownloadPath
+		s.UserName = updatedSettings.UserName
+		s.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
+	})
+}
+
+// AnswerReceiveNotice records the user's answer to the one-time notice about
+// receiving without being asked, turning "Ask before receiving" on if they
+// chose to.
+func (a *App) AnswerReceiveNotice(askBeforeReceiving bool) error {
+	return a.updateSettings(func(s *Settings) {
+		s.ReceiveNoticeAnswered = true
+		if askBeforeReceiving {
+			s.IsPermissionRequiredToSendFiles = true
+		}
+	})
 }
 
 func (a *App) PickDownloadFolder() (string, error) {
@@ -398,7 +453,7 @@ func (a *App) GetTransferHistories() []transferHistory {
 
 func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp FileReceivePermissionResponse) {
 
-	log.Printf("Receive File Permission %v %v %v \n", peerId, permResp, a.settings.DownloadPath)
+	log.Printf("Receive File Permission %v %v %v \n", peerId, permResp, a.currentSettings().DownloadPath)
 
 	filePermissionControl := &pb.Control{
 		Action:  pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
@@ -493,13 +548,13 @@ func (a *App) ClearTransferHistory() {
 }
 
 func (a *App) DisconnectPeer(peerId string) {
-	peerSession, ok := peerSessions[peerId]
+	peerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
+		log.Printf("No session for peer %v\n", peerId)
 		return
 	}
 	_ = peerSession.Stop()
-	delete(peerSessions, peerId)
+	a.removeSession(peerId, peerSession)
 	log.Infof("Peer disconnected %v", peerId)
 	log.Printf("Peer List %v\n", a.ListPeers())
 }

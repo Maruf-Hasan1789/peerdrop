@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
@@ -36,8 +38,6 @@ type chunkedFile struct {
 	done           bool   // all chunks written and the file closed
 }
 
-var incomingFiles = make(map[string]*chunkedFile)
-
 type PeerSession struct {
 	ID     string
 	ctx    context.Context
@@ -46,7 +46,8 @@ type PeerSession struct {
 	peer   discovery.Peer
 	config transport2.SessionConfig
 
-	done chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 
 	//session metadata
 	connectedAt time.Time
@@ -70,10 +71,14 @@ type PeerSession struct {
 	mu                     sync.Mutex
 	activeTransfers        map[string]context.CancelFunc
 
-	rootPaths             map[string]string
 	rootEntries           map[string]*pb.RootEntry
 	rootReceivingProgress map[string]*RootProgress
-	rootSendingProgress   map[string]*RootProgress
+	rootSendingProgress   map[string]*RootProgress // guarded by mu
+
+	// incoming holds the files of every offer on this connection, keyed by
+	// transfer|root|file.
+	incoming   map[string]*chunkedFile
+	incomingMu sync.Mutex
 
 	// rootDirs maps a folder root ID to the directory it is being saved in.
 	rootDirs map[string]string
@@ -116,11 +121,11 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		handlers:               make(map[pb.MessageType]func(msg *pb.Message, payload []byte, downloadPath string)),
 		lastSeen:               time.Now(),
 		fileSendingPermissions: make(map[string]chan *pb.Control),
-		rootPaths:              make(map[string]string),
 		rootEntries:            make(map[string]*pb.RootEntry),
 		rootReceivingProgress:  make(map[string]*RootProgress),
 		rootSendingProgress:    make(map[string]*RootProgress),
 		rootDirs:               make(map[string]string),
+		incoming:               make(map[string]*chunkedFile),
 		created:                make(map[string][]string),
 		allowedRoots:           make(map[string]bool),
 		transferRoots:          make(map[string][]string),
@@ -137,9 +142,24 @@ func (p *PeerSession) Start(downloadPath string) {
 	go p.readLoop(downloadPath)
 }
 
+// Close ends the session without waiting: it cancels the context and
+// closes the connection, which makes the read loop return. It is safe to
+// call more than once and from any goroutine, including the session's own
+// callbacks.
+func (p *PeerSession) Close() error {
+	var err error
+	p.closeOnce.Do(func() {
+		p.cancel()
+		err = p.conn.Close()
+	})
+	return err
+}
+
+// Stop closes the session and waits for its read loop to finish. Never call
+// it from a session callback (OnDisconnected, OnFileOffer, ...): those run
+// on the read loop, which would then wait for itself. Use Close there.
 func (p *PeerSession) Stop() error {
-	p.cancel()
-	err := p.conn.Close()
+	err := p.Close()
 	<-p.done
 	return err
 }
@@ -183,26 +203,32 @@ func (p *PeerSession) OnTransferPermissionDenied(fn func(peerId string, transfer
 }
 func (p *PeerSession) readLoop(downloadPath string) {
 	defer close(p.done)
+	// A bug in one connection must not take the whole app down: end only
+	// this session and report it as a disconnect.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("Recovered from panic in session with %v: %v\n%s", p.peer.Name, r, debug.Stack())
+			_ = p.Close()
+			p.handleDisconnect(fmt.Errorf("internal error: %v", r))
+		}
+	}()
 
 	for {
-		select {
-		case <-p.ctx.Done():
+		if p.ctx.Err() != nil {
 			return
-		default:
-			header, payload, err := p.conn.Receive()
-
-			if err != nil {
-				if p.ctx.Err() == nil {
-					log.Printf("Peer disconnected during reading %v\n", err)
-					p.handleDisconnect(err)
-					return
-				}
-
-				log.Printf("Peer session stopped due to context cancellation\n")
-			}
-
-			p.handleMessage(header, payload, downloadPath)
 		}
+		header, payload, err := p.conn.Receive()
+		if err != nil {
+			// A closed context means we ended the session on purpose (Close
+			// or Stop); only an unexpected loss is reported as a disconnect.
+			if p.ctx.Err() == nil {
+				log.Printf("Peer disconnected during reading %v\n", err)
+				p.handleDisconnect(err)
+			}
+			return
+		}
+
+		p.handleMessage(header, payload, downloadPath)
 	}
 }
 
@@ -235,23 +261,21 @@ func (p *PeerSession) handleControl(msg *pb.Message, payload []byte, downloadPat
 
 	if action == pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK {
 		p.mu.Lock()
-
-		//log.Printf("Message ID %v", msg.GetId())
-
 		ch, ok := p.fileSendingPermissions[msg.GetId()]
+		delete(p.fileSendingPermissions, msg.GetId())
 		p.mu.Unlock()
 
 		if !ok {
-			log.Printf("File Sending Permissions channel not found for %v\n", msg.GetId())
+			log.Printf("Ignoring permission reply for unknown transfer %v\n", msg.GetId())
+			return
 		}
 
-		delete(p.fileSendingPermissions, msg.GetId())
-
-		if ch == nil {
-			log.Printf("Permission channel is missing")
+		// The channel has room for one reply, so this never blocks the read
+		// loop even if nobody is waiting any more.
+		select {
+		case ch <- control:
+		default:
 		}
-
-		ch <- control
 	}
 }
 
@@ -274,7 +298,7 @@ type FileResult struct {
 
 func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	permCh := p.waitForPermission(transferId)
-	rootEntries := p.getRootEntriesFromFilePaths(filePaths)
+	rootEntries, rootPaths := getRootEntriesFromFilePaths(filePaths)
 
 	for _, rootEntry := range rootEntries {
 		files := rootEntry.GetFiles()
@@ -286,12 +310,12 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	err := p.SendHandshakesForFiles(rootEntries, transferId)
 
 	if err != nil {
+		p.forgetPermission(transferId)
 		log.Printf("Error sending handshake for files: %v\n", err)
 		return err
 	}
 
 	ctx := p.ctx
-	ctx, _ = context.WithCancel(ctx)
 
 	select {
 	case control := <-permCh:
@@ -301,15 +325,12 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 			if p.onTransferPermissionDenied != nil {
 				p.onTransferPermissionDenied(p.peer.ID, transferId, rootEntries)
 			}
-
-			ctx.Done()
 		} else if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_ALL {
 			//var wg sync.WaitGroup
 			//startingTime := time.Now()
 			for _, rootEntry := range rootEntries {
 				//wg.Add(1)
-				rootPath := p.rootPaths[rootEntry.GetId()]
-				//log.Printf("Here rootPath %v\n", rootPath)
+				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
 			//wg.Wait()
@@ -337,7 +358,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 					continue
 				}
 				//wg.Add(1)
-				rootPath := p.rootPaths[rootEntry.GetId()]
+				rootPath := rootPaths[rootEntry.GetId()]
 				go p.SendRootEntry(transferId, rootEntry, rootPath)
 			}
 
@@ -347,6 +368,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 			//close(fileResultCh)
 		}
 	case <-ctx.Done():
+		p.forgetPermission(transferId)
 		return ctx.Err()
 	}
 
@@ -354,7 +376,12 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 }
 
 func (p *PeerSession) SendRootEntry(transferId string, rootEntry *pb.RootEntry, rootPath string) {
-	//defer wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("Recovered from panic sending %v: %v\n%s", rootEntry.GetName(), r, debug.Stack())
+			p.reportTransferError(transferId, rootEntry, fmt.Errorf("internal error: %v", r))
+		}
+	}()
 
 	for _, file := range rootEntry.Files {
 		err := p.Sendfile(transferId, file, rootPath, rootEntry)
@@ -405,30 +432,22 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 
 	if err != nil {
 		log.Printf("Error opening file %v: %v", fileMeta.Path, err)
-
-		if p.onTransferError != nil {
-			p.onTransferError(peerId, transferId, rootEntry.GetId(), rootEntry.GetName(), err)
-		}
-
+		p.reportTransferError(transferId, rootEntry, err)
 		return err
 	}
 
 	defer f.Close()
 
-	fi, _ := f.Stat()
-
+	// Send exactly the size announced in the offer, even if the file has
+	// changed on disk since then.
+	size := fileMeta.GetSize()
 	chunkSize := p.config.ChunkSize
-
-	totalChunks := int((fi.Size() + int64(chunkSize) - 1) / int64(chunkSize))
-
-	log.Printf("total chunks %v\n", totalChunks)
-
-	buf := make([]byte, chunkSize)
+	totalChunks := (size + int64(chunkSize) - 1) / int64(chunkSize)
 
 	rootId := rootEntry.GetId()
 
+	p.mu.Lock()
 	rootSendProgress, ok := p.rootSendingProgress[rootId]
-
 	if !ok {
 		rootSendProgress = &RootProgress{
 			RootID:           rootId,
@@ -436,34 +455,27 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 			TransferredBytes: 0,
 			LastEmit:         time.Now(),
 		}
-		p.mu.Lock()
 		p.rootSendingProgress[rootId] = rootSendProgress
-		p.mu.Unlock()
+	}
+	p.mu.Unlock()
+
+	if !ok {
 		if p.onTransferStart != nil {
 			p.onTransferStart(peerId, transferId, rootId, rootEntry.Name)
 		}
 	}
-	//log.Printf("Here total Chunks %v", totalChunks)
 	hash := sha256.New()
-	for i := 0; i < totalChunks; i++ {
-		n, err := f.Read(buf)
-
-		if err != nil && err != io.EOF {
-			p.onTransferError(peerId, transferId, rootId, rootEntry.Name, err)
-			return err
-		}
+	err = forEachChunk(f, size, chunkSize, func(index int64, offset int64, data []byte) error {
 		hash.Reset()
-		hash.Write(buf[:n])
-		checkSum := hash.Sum(nil)
-		//log.Printf("Check Sum %v\n", hex.EncodeToString(checkSum))
+		hash.Write(data)
 		chunk := &pb.Chunk{
 			FileId:   fileMeta.GetId(),
 			RootId:   rootEntry.GetId(),
-			Index:    int32(i),
+			Index:    int32(index),
 			Total:    int32(totalChunks),
-			Offset:   int64(i * chunkSize),
-			Size:     int64(n),
-			Checksum: hex.EncodeToString(checkSum),
+			Offset:   offset,
+			Size:     int64(len(data)),
+			Checksum: hex.EncodeToString(hash.Sum(nil)),
 		}
 
 		msg := &pb.Message{
@@ -475,14 +487,12 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 			},
 		}
 
-		if err := p.Send(msg, buf[:n]); err != nil {
-			log.Printf("Here on line 403\n")
-			p.onTransferError(peerId, transferId, rootId, rootEntry.Name, err)
+		if err := p.Send(msg, data); err != nil {
 			return err
 		}
 
 		rootSendProgress.mu.Lock()
-		rootSendProgress.TransferredBytes += int64(n)
+		rootSendProgress.TransferredBytes += int64(len(data))
 		rootSendProgress.mu.Unlock()
 
 		if time.Since(rootSendProgress.LastEmit) > time.Second {
@@ -492,6 +502,12 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 				p.onTransferProgress(peerId, transferId, rootId, rootEntry.Name, progress)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("Sending %v failed: %v\n", filePath, err)
+		p.reportTransferError(transferId, rootEntry, err)
+		return err
 	}
 
 	if rootSendProgress.TotalBytes == rootSendProgress.TransferredBytes {
@@ -500,6 +516,36 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 		}
 	}
 
+	return nil
+}
+
+// ErrFileChanged is returned when a file got shorter after it was offered.
+var ErrFileChanged = errors.New("file changed while sending")
+
+// forEachChunk reads exactly size bytes from r in chunks of chunkSize (the
+// last one may be shorter) and calls fn with each chunk's index, offset and
+// data. Short reads are retried with io.ReadFull, so offsets always match
+// what the receiver expects. If r ends early, it returns ErrFileChanged;
+// bytes beyond size are never read.
+func forEachChunk(r io.Reader, size int64, chunkSize int, fn func(index int64, offset int64, data []byte) error) error {
+	buf := make([]byte, chunkSize)
+	r = io.LimitReader(r, size)
+	for index, offset := int64(0), int64(0); offset < size; index++ {
+		n := int64(chunkSize)
+		if rest := size - offset; rest < n {
+			n = rest
+		}
+		if _, err := io.ReadFull(r, buf[:n]); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return fmt.Errorf("%w: ended at %d of %d bytes", ErrFileChanged, offset, size)
+			}
+			return err
+		}
+		if err := fn(index, offset, buf[:n]); err != nil {
+			return err
+		}
+		offset += n
+	}
 	return nil
 }
 
@@ -557,7 +603,9 @@ func (p *PeerSession) createIncomingFile(root *pb.RootEntry, meta *pb.FileMeta, 
 func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath string) {
 	chunk := msg.Payload.(*pb.Message_Chunk).Chunk
 	incomingFileId := getIncomingFileId(msg.GetId(), chunk.GetRootId(), chunk.GetFileId())
-	f, ok := incomingFiles[incomingFileId]
+	p.incomingMu.Lock()
+	f, ok := p.incoming[incomingFileId]
+	p.incomingMu.Unlock()
 
 	if !ok {
 		p.protocolError(protocolErrorf("chunk for file %q that was not offered", chunk.GetFileId()))
@@ -738,13 +786,14 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 	chunkSize := int64(handshake.GetChunkSize())
 
 	rootIDs := make([]string, 0, len(roots))
+	p.incomingMu.Lock()
 	for _, rootEntry := range roots {
 		p.rootEntries[rootEntry.GetId()] = rootEntry
 		rootIDs = append(rootIDs, rootEntry.GetId())
 
 		for _, file := range rootEntry.Files {
 			incomingFileId := getIncomingFileId(msg.GetId(), rootEntry.GetId(), file.GetId())
-			incomingFiles[incomingFileId] = &chunkedFile{
+			p.incoming[incomingFileId] = &chunkedFile{
 				totalChunks:    (file.GetSize() + chunkSize - 1) / chunkSize,
 				chunkSize:      int(chunkSize),
 				fileMeta:       file,
@@ -756,6 +805,8 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 			}
 		}
 	}
+
+	p.incomingMu.Unlock()
 
 	p.allowMu.Lock()
 	p.transferRoots[msg.GetId()] = rootIDs
@@ -814,16 +865,29 @@ func getIncomingFileId(transferId string, rootId string, fileId string) string {
 func (p *PeerSession) waitForPermission(transferId string) <-chan *pb.Control {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	ch := make(chan *pb.Control)
+	ch := make(chan *pb.Control, 1)
 	p.fileSendingPermissions[transferId] = ch
-
-	log.Printf("Waiting for permission %v %v\n", transferId, p.fileSendingPermissions[transferId])
-
 	return ch
 }
 
-func (p *PeerSession) getRootEntriesFromFilePaths(paths []string) []*pb.RootEntry {
+// forgetPermission stops waiting for a reply to transferId.
+func (p *PeerSession) forgetPermission(transferId string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.fileSendingPermissions, transferId)
+}
+
+func (p *PeerSession) reportTransferError(transferId string, rootEntry *pb.RootEntry, err error) {
+	if p.onTransferError != nil {
+		p.onTransferError(p.peer.ID, transferId, rootEntry.GetId(), rootEntry.GetName(), err)
+	}
+}
+
+// getRootEntriesFromFilePaths builds the offer for paths and returns, per
+// root ID, the local path it was read from.
+func getRootEntriesFromFilePaths(paths []string) ([]*pb.RootEntry, map[string]string) {
 	var rootEntries []*pb.RootEntry
+	rootPaths := make(map[string]string, len(paths))
 	for _, path := range paths {
 		rootEntry, err := getRootEntryFromPath(path)
 		if err != nil {
@@ -831,11 +895,11 @@ func (p *PeerSession) getRootEntriesFromFilePaths(paths []string) []*pb.RootEntr
 			continue
 		}
 
-		p.rootPaths[rootEntry.GetId()] = path
+		rootPaths[rootEntry.GetId()] = path
 		rootEntries = append(rootEntries, rootEntry)
 	}
 
-	return rootEntries
+	return rootEntries, rootPaths
 }
 
 func getRootEntryFromPath(path string) (*pb.RootEntry, error) {

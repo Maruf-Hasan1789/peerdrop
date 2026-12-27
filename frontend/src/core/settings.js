@@ -1,4 +1,4 @@
-import { GetSettings, PickDownloadFolder, SaveSettings } from "../../wailsjs/go/app/App";
+import { AnswerReceiveNotice, GetSettings, PickDownloadFolder, SaveSettings } from "../../wailsjs/go/app/App";
 import { BrowserOpenURL } from "../../wailsjs/runtime";
 import { showToast } from "../utils/utils";
 import { closeModal, onModalDismiss, openModal } from "./modal";
@@ -14,6 +14,8 @@ const folderPicker = document.getElementById("folderPicker");
 const permissionRequired = document.getElementById("permissionToggle");
 const footer = document.getElementById("settings-footer");
 const myDeviceName = document.getElementById("my-device-name");
+const receiveNotice = document.getElementById("receive-notice");
+const noticeButtons = receiveNotice.querySelectorAll("button");
 
 let originalSettings = {
     user_name: "",
@@ -55,6 +57,8 @@ async function loadSettings() {
             is_permission_required_to_send_files: !!settings.is_permission_required_to_send_files
         };
         fillInputs(originalSettings);
+        receiveNotice.hidden = originalSettings.is_permission_required_to_send_files
+            || !!settings.receive_notice_answered;
         if (myDeviceName) myDeviceName.textContent = originalSettings.user_name || "This device";
     } catch (err) {
         console.error("Failed to load settings:", err);
@@ -88,6 +92,10 @@ saveSettingsBtn.addEventListener("click", async () => {
     saveSettingsBtn.disabled = true;
     try {
         await SaveSettings(updated);
+        // Changing the setting here answers the one-time notice too.
+        if (updated.is_permission_required_to_send_files !== originalSettings.is_permission_required_to_send_files) {
+            receiveNotice.hidden = true;
+        }
         originalSettings = { ...updated };
         if (myDeviceName) myDeviceName.textContent = updated.user_name || "This device";
         showToast("Settings saved", "", "success");
@@ -99,6 +107,27 @@ saveSettingsBtn.addEventListener("click", async () => {
         updateSaveButton();
     }
 });
+
+async function answerReceiveNotice(askFirst) {
+    noticeButtons.forEach(b => { b.disabled = true; });
+    try {
+        await AnswerReceiveNotice(askFirst);
+        receiveNotice.hidden = true;
+        if (askFirst) {
+            originalSettings.is_permission_required_to_send_files = true;
+            fillInputs(originalSettings);
+            showToast("You'll be asked before receiving files", "", "success");
+        }
+    } catch (err) {
+        console.error("Failed to save the notice answer", err);
+        showToast("Couldn't save your choice", "Please try again.", "error");
+    } finally {
+        noticeButtons.forEach(b => { b.disabled = false; });
+    }
+}
+
+document.getElementById("receive-notice-ask").addEventListener("click", () => answerReceiveNotice(true));
+document.getElementById("receive-notice-keep").addEventListener("click", () => answerReceiveNotice(false));
 
 folderPicker.addEventListener("click", async () => {
     try {

@@ -28,11 +28,6 @@ func newReceiveSession(t *testing.T) (*PeerSession, *fakeConn) {
 	conn := &fakeConn{}
 	p := NewPeerSession(context.Background(), conn, testConfig())
 	p.emit = func(context.Context, string, ...interface{}) {}
-	t.Cleanup(func() {
-		for k := range incomingFiles {
-			delete(incomingFiles, k)
-		}
-	})
 	return p, conn
 }
 

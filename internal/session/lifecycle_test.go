@@ -1,0 +1,148 @@
+package session
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
+	tcp "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
+	"google.golang.org/protobuf/proto"
+)
+
+// pipeSessions returns a started session and the raw other end of its
+// connection.
+func pipeSession(t *testing.T) (*PeerSession, net.Conn) {
+	t.Helper()
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	p := NewPeerSession(context.Background(), tcp.NewTCPConnection(a, discovery.Peer{ID: "peer", Name: "peer"}, 0), testConfig())
+	p.emit = func(context.Context, string, ...interface{}) {}
+	return p, b
+}
+
+func waitDone(t *testing.T, p *PeerSession, what string) {
+	t.Helper()
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: session did not finish", what)
+	}
+}
+
+func TestCloseFromDisconnectCallbackDoesNotHang(t *testing.T) {
+	p, other := pipeSession(t)
+	called := make(chan struct{})
+	p.OnDisconnected(func(discovery.Peer) {
+		_ = p.Close() // what the app's disconnect handlers do
+		close(called)
+	})
+	p.Start(t.TempDir())
+
+	other.Close() // the peer goes away
+
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("disconnect callback not called")
+	}
+	waitDone(t, p, "after disconnect")
+	if err := p.Stop(); err != nil && err != net.ErrClosed {
+		// Stop after the fact must return, not block; its error is irrelevant.
+		t.Logf("Stop: %v", err)
+	}
+}
+
+func TestStopIsSafeTwiceAndDoesNotReportDisconnect(t *testing.T) {
+	p, _ := pipeSession(t)
+	disconnected := false
+	p.OnDisconnected(func(discovery.Peer) { disconnected = true })
+	p.Start(t.TempDir())
+
+	_ = p.Stop()
+	_ = p.Stop()
+	waitDone(t, p, "after Stop")
+	if disconnected {
+		t.Error("a deliberate Stop was reported as a peer disconnect")
+	}
+}
+
+func TestPermissionReplyForUnknownTransferDoesNotBlock(t *testing.T) {
+	p, _ := pipeSession(t)
+	reply := &pb.Message{Id: "nobody-waiting", Payload: &pb.Message_Control{Control: &pb.Control{
+		Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
+	}}}
+
+	done := make(chan struct{})
+	go func() {
+		p.handleControl(reply, nil, "")
+		// A duplicate reply for a real transfer must not block either.
+		p.waitForPermission("t1")
+		reply.Id = "t1"
+		p.handleControl(reply, nil, "")
+		p.handleControl(reply, nil, "")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("permission reply blocked the read loop")
+	}
+}
+
+func TestPanicInHandlerEndsOnlyThatSession(t *testing.T) {
+	p, other := pipeSession(t)
+	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = func(*pb.Message, []byte, string) {
+		panic("boom")
+	}
+	disconnected := make(chan struct{})
+	p.OnDisconnected(func(discovery.Peer) { close(disconnected) })
+	p.Start(t.TempDir())
+
+	header, _ := proto.Marshal(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_CONTROL})
+	go func() { _ = tcp.NewTCPConnection(other, discovery.Peer{}, 1).Send(header, nil) }()
+
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("panic was not reported as a disconnect")
+	}
+	waitDone(t, p, "after panic")
+}
+
+func TestSendToPeerReturnsWhenSessionCloses(t *testing.T) {
+	p, other := pipeSession(t)
+	p.Start(t.TempDir())
+
+	// Drain whatever the sender writes, but never answer.
+	go func() {
+		buf := make([]byte, 64<<10)
+		for {
+			if _, err := other.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	src := filepath.Join(t.TempDir(), "a.txt")
+	os.WriteFile(src, []byte("hello"), 0644)
+
+	result := make(chan error, 1)
+	go func() { result <- p.SendToPeer("t1", []string{src}) }()
+
+	time.Sleep(100 * time.Millisecond)
+	_ = p.Close()
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Error("SendToPeer reported success on a closed session")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SendToPeer kept waiting after the session closed")
+	}
+}

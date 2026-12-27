@@ -51,11 +51,6 @@ func TestEndToEndTransfer(t *testing.T) {
 	receiver := NewPeerSession(ctx, tcp.NewTCPConnection(b, discovery.Peer{ID: "send", Name: "send"}, 0), cfg)
 	noop := func(context.Context, string, ...interface{}) {}
 	sender.emit, receiver.emit = noop, noop
-	t.Cleanup(func() {
-		for k := range incomingFiles {
-			delete(incomingFiles, k)
-		}
-	})
 
 	var wg sync.WaitGroup
 	wg.Add(2) // two roots

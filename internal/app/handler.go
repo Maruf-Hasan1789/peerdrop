@@ -72,8 +72,10 @@ func (a *App) HandleConnection(conn transport.Connection) {
 				"port":      peer.Port,
 			})
 
-			delete(peerSessions, peer.ID)
-			err := peerSession.Stop()
+			// Incoming sessions are not in a.sessions; nothing to remove.
+			// Close, not Stop: this callback runs on the session's read loop,
+			// and Stop would wait for that loop to finish.
+			err := peerSession.Close()
 			if err != nil {
 				log.Printf("Error stopping peer: %v", err)
 				return
@@ -99,9 +101,9 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 			a.transferRegistry.AddTransferredFile(peerId, transferId, rootEntry.GetId(), rootEntry.Name, transfer.Pending, 0, rootEntry.Size, transfer.Incoming)
 			newFiles = append(newFiles, newFile)
-			registry := a.transferRegistry.GetTransferRegistryByRootId(rootEntry.GetId())
-
-			log.Printf("Transfer Registry: %v %v\n", (*registry).RootID, (*registry).Status)
+			if registry, ok := a.transferRegistry.GetTransferRegistryByRootId(rootEntry.GetId()); ok {
+				log.Printf("Transfer Registry: %v %v\n", registry.RootID, registry.Status)
+			}
 		}
 		peer := peerSession.GetPeerInfo()
 
@@ -121,7 +123,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 		a.mu.Unlock()
 
-		if a.settings.IsPermissionRequiredToSendFiles {
+		if a.currentSettings().IsPermissionRequiredToSendFiles {
 			log.Printf("Sender Info transfer ID %v", transferId)
 			runtime.EventsEmit(a.ctx, "permission-request", senderInfo)
 		} else {
@@ -141,7 +143,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 		}
 	})
 
-	peerSession.Start(a.settings.DownloadPath)
+	peerSession.Start(a.currentSettings().DownloadPath)
 
 	<-peerSession.Done()
 }

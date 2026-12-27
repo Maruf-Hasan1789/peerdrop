@@ -112,18 +112,7 @@ func main() {
 		OnStartup: func(ctx context.Context) {
 			wailsApp.Startup(ctx, settings)
 
-			go func() {
-				for {
-					conn, err := listener.Accept(ctx, selfPeer)
-
-					if err != nil {
-						log.Printf("Error while getting connection from listener %v\n", err)
-						continue
-					}
-
-					go wailsApp.HandleConnection(conn)
-				}
-			}()
+			go listener.Serve(ctx, selfPeer, wailsApp.HandleConnection)
 		},
 		DragAndDrop: &options.DragAndDrop{
 			EnableFileDrop:     true,
