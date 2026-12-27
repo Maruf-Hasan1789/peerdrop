@@ -316,7 +316,7 @@ clearSelection.addEventListener(("click"), clearReceiverSelection);
 
 export function clearReceiverSelection() {
     if(receiverSelect.value.length > 0) {
-        DisconnectPeer(receiverSelect.value).then(r =>{
+        DisconnectPeer(receiverSelect.value).then(() => {
             console.log("Receiver Select is disconnected");
         });
     }
@@ -370,7 +370,7 @@ document.addEventListener('click', () => {
     toggle.classList.remove('is-open');
 });
 
-EventsOn("transfer-permission-denied", (payload) => {
+EventsOn("transfer-permission-denied", () => {
     console.log("Here transfer permission in frontend")
     showToast("Transfer declined", "The receiving device didn't accept the files.", "error");
 });

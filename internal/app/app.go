@@ -445,18 +445,18 @@ func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp F
 
 	filePermissionControl := &pb.Control{
 		Action:  pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
-		Details: fmt.Sprintf("Files permission"),
+		Details: "Files permission",
 	}
 
 	if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL {
 		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_ALL
-		for rootId, _ := range permResp.Files {
+		for rootId := range permResp.Files {
 			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.InProgress)
 		}
 
 	} else if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_NONE {
 		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_NONE
-		for rootId, _ := range permResp.Files {
+		for rootId := range permResp.Files {
 			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.Rejected)
 		}
 	} else {
@@ -466,7 +466,7 @@ func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp F
 		for rootId, isAllowed := range permResp.Files {
 			var transferStatus transfer.Status
 
-			if isAllowed == true {
+			if isAllowed {
 				transferStatus = transfer.InProgress
 			} else {
 				transferStatus = transfer.Rejected
