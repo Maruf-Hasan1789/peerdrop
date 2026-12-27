@@ -16,7 +16,7 @@ func TestDiscardRemovesOnlyWhatTransferCreated(t *testing.T) {
 	os.MkdirAll(filepath.Join(dl, "Photos", "keep"), 0755)
 	os.WriteFile(filepath.Join(dl, "Photos", "keep", "old.jpg"), []byte("mine"), 0644)
 
-	p := newTestReceiver()
+	p := newTestReceiver(t, dl)
 	file := fileRoot("report.pdf")
 	folder := dirRoot("Photos")
 
@@ -28,15 +28,15 @@ func TestDiscardRemovesOnlyWhatTransferCreated(t *testing.T) {
 		{folder, "a.jpg"},
 		{folder, "trip/day1/b.jpg"},
 	} {
-		f, _, err := p.createIncomingFile(c.root, &pb.FileMeta{Path: c.path}, dl)
+		f, _, err := p.create(c.root, c.path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.Close()
 	}
 
-	p.DiscardIncomingRoot(file.Id)
-	p.DiscardIncomingRoot(folder.Id)
+	p.discard(file.Id)
+	p.discard(folder.Id)
 
 	for _, gone := range []string{"report (1).pdf", "Photos (1)"} {
 		if _, err := os.Stat(filepath.Join(dl, gone)); !os.IsNotExist(err) {
@@ -52,9 +52,9 @@ func TestDiscardRemovesOnlyWhatTransferCreated(t *testing.T) {
 
 func TestDiscardKeepsFolderUserAddedTo(t *testing.T) {
 	dl := t.TempDir()
-	p := newTestReceiver()
+	p := newTestReceiver(t, dl)
 	folder := dirRoot("Shared")
-	f, _, err := p.createIncomingFile(folder, &pb.FileMeta{Path: "a.txt"}, dl)
+	f, _, err := p.create(folder, "a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDiscardKeepsFolderUserAddedTo(t *testing.T) {
 	userFile := filepath.Join(dl, "Shared", "notes.txt")
 	os.WriteFile(userFile, []byte("mine"), 0644)
 
-	p.DiscardIncomingRoot(folder.Id)
+	p.discard(folder.Id)
 
 	if _, err := os.Stat(userFile); err != nil {
 		t.Errorf("user's file inside the folder was removed: %v", err)
@@ -75,16 +75,16 @@ func TestDiscardKeepsFolderUserAddedTo(t *testing.T) {
 
 func TestCompletedRootIsNeverDiscarded(t *testing.T) {
 	dl := t.TempDir()
-	p := newTestReceiver()
+	p := newTestReceiver(t, dl)
 	root := fileRoot("done.txt")
-	f, path, err := p.createIncomingFile(root, &pb.FileMeta{Path: "done.txt"}, dl)
+	f, path, err := p.create(root, "done.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
 
-	p.forgetCreated(root.Id)
-	p.DiscardIncomingRoot(root.Id)
+	p.keep(p.roots[root.Id])
+	p.discard(root.Id)
 
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("completed file was removed: %v", err)

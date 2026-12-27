@@ -8,12 +8,26 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 )
 
-func newTestReceiver() *PeerSession {
-	return &PeerSession{
-		rootDirs: make(map[string]string),
-		created:  make(map[string][]string),
-		incoming: make(map[string]*chunkedFile),
+// testReceiver saves files without a connection.
+type testReceiver struct {
+	*receiver
+	t *testing.T
+}
+
+func newTestReceiver(t *testing.T, downloads string) testReceiver {
+	rcv := newReceiver(nil)
+	rcv.downloadPath = downloads
+	return testReceiver{rcv, t}
+}
+
+// create makes the file for path inside entry, registering it on first use.
+func (r testReceiver) create(entry *pb.RootEntry, path string) (*os.File, string, error) {
+	root := r.roots[entry.GetId()]
+	if root == nil {
+		root = &incomingRoot{entry: entry}
+		r.roots[entry.GetId()] = root
 	}
+	return r.createFile(root, &pb.FileMeta{Path: path})
 }
 
 func fileRoot(name string) *pb.RootEntry {
@@ -35,10 +49,10 @@ func rel(t *testing.T, base, path string) string {
 
 func TestSingleFileSavedDirectlyInDownloads(t *testing.T) {
 	dl := t.TempDir()
-	p := newTestReceiver()
+	p := newTestReceiver(t, dl)
 	root := fileRoot("report.pdf")
 
-	f, path, err := p.createIncomingFile(root, &pb.FileMeta{Path: "report.pdf"}, dl)
+	f, path, err := p.create(root, "report.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +67,7 @@ func TestExistingFileIsKeptAndNewOneNumbered(t *testing.T) {
 	existing := filepath.Join(dl, "report.pdf")
 	os.WriteFile(existing, []byte("mine"), 0644)
 
-	f, path, err := newTestReceiver().createIncomingFile(fileRoot("report.pdf"), &pb.FileMeta{Path: "report.pdf"}, dl)
+	f, path, err := newTestReceiver(t, dl).create(fileRoot("report.pdf"), "report.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +83,12 @@ func TestExistingFileIsKeptAndNewOneNumbered(t *testing.T) {
 func TestFolderSavedAsFolder(t *testing.T) {
 	dl := t.TempDir()
 	os.Mkdir(filepath.Join(dl, "Photos"), 0755) // already taken
-	p := newTestReceiver()
+	p := newTestReceiver(t, dl)
 	root := dirRoot("Photos")
 
 	var paths []string
 	for _, rp := range []string{"a.jpg", "trip/b.jpg", `trip\c.jpg`} {
-		f, path, err := p.createIncomingFile(root, &pb.FileMeta{Path: rp}, dl)
+		f, path, err := p.create(root, rp)
 		if err != nil {
 			t.Fatalf("%s: %v", rp, err)
 		}
@@ -107,7 +121,7 @@ func TestHostileNamesStayInsideDownloads(t *testing.T) {
 		{dirRoot("Inside"), `C:\evil.txt`},
 	}
 	for _, h := range hostile {
-		f, path, err := newTestReceiver().createIncomingFile(h.root, &pb.FileMeta{Path: h.path}, dl)
+		f, path, err := newTestReceiver(t, dl).create(h.root, h.path)
 		if err == nil {
 			f.Close()
 			t.Errorf("root %q path %q: accepted at %q", h.root.Name, h.path, path)
