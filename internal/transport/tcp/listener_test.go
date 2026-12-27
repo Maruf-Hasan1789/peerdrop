@@ -17,7 +17,7 @@ func startServer(t *testing.T) (*Listener, *discovery.Peer, chan Connection, cha
 	if err != nil {
 		t.Fatal(err)
 	}
-	self := &discovery.Peer{ID: "server", Name: "server", Port: l.GetPort(), Version: "1"}
+	self := &discovery.Peer{ID: "server", Name: "server", UserName: "Eren", Port: l.GetPort(), Version: "1"}
 	got := make(chan Connection, 4)
 	stopped := make(chan struct{})
 	go func() {
@@ -36,7 +36,7 @@ func startServer(t *testing.T) (*Listener, *discovery.Peer, chan Connection, cha
 func dialServer(t *testing.T, port int) (Connection, error) {
 	t.Helper()
 	server := discovery.Peer{ID: "server", Addresses: []net.IP{net.ParseIP("127.0.0.1")}, Port: port, Version: "1"}
-	client := &discovery.Peer{ID: "client", Name: "client", Version: "1"}
+	client := &discovery.Peer{ID: "client", Name: "client", Version: "1", UserName: "Mikasa"}
 	return (&Dialer{}).Dial(context.Background(), server, client)
 }
 
@@ -65,6 +65,28 @@ func TestSilentClientDoesNotBlockOthers(t *testing.T) {
 		c.Close()
 	case <-time.After(5 * time.Second):
 		t.Fatal("a silent client blocked a real one")
+	}
+}
+
+// The display name is what the receiver shows in the request dialog.
+func TestHelloCarriesDisplayNames(t *testing.T) {
+	l, _, got, _ := startServer(t)
+	conn, err := dialServer(t, l.GetPort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if name := conn.PeerInfo().UserName; name != "Eren" {
+		t.Errorf("client sees server as %q, want Eren", name)
+	}
+	select {
+	case c := <-got:
+		defer c.Close()
+		if name := c.PeerInfo().UserName; name != "Mikasa" {
+			t.Errorf("server sees client as %q, want Mikasa", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection was not handled")
 	}
 }
 
