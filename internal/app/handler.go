@@ -8,8 +8,8 @@ import (
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
-	"github.com/labstack/gommon/log"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"log/slog"
 )
 
 func (a *App) HandleConnection(conn transport.Connection) {
@@ -18,13 +18,13 @@ func (a *App) HandleConnection(conn transport.Connection) {
 	peerSession := session.NewPeerSession(a.ctx, conn, config)
 
 	peerSession.OnFileReceived(func(peerId string, rootId string, rootName string) {
-		log.Printf("File received in HandleConnection %v\n", rootName)
+		slog.Info("received", "name", rootName, "peerId", peerId)
 
 		a.transferRegistry.RemoveFileRegistryUponCompletion(peerId, rootId)
 		err := addNewTransferFileHistory(peerSession.GetPeerInfo().UserName, rootName, "RECEIVED", "COMPLETED", rootId)
 
 		if err != nil {
-			log.Printf("Error adding file history: %v\n", err)
+			slog.Error("cannot save transfer history", "err", err)
 		}
 
 		if a.ctx != nil {
@@ -37,20 +37,18 @@ func (a *App) HandleConnection(conn transport.Connection) {
 	})
 
 	peerSession.OnDisconnected(func(peer discovery.Peer) {
-		log.Printf("Here in handler go line 45\n")
-		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
+		slog.Info("peer disconnected", "peer", peer.Name)
 		if a.ctx != nil {
-			log.Printf("Emitting Events\n")
 
 			transferRegistry := a.transferRegistry.GetAllTransfersByPeerId(peer.ID)
 
 			for _, t := range transferRegistry {
 				if t.PeerId == peer.ID && (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Incoming {
-					log.Printf("transfer %v has been cancelled\n", t)
+					slog.Warn("receiving failed", "name", t.RootName, "peerId", peer.ID)
 					peerSession.DiscardIncomingRoot(t.RootID)
 					err := addNewTransferFileHistory(peer.UserName, t.RootName, "RECEIVED", "FAILED", t.RootID)
 					if err != nil {
-						log.Printf("Error adding file history: %v", err)
+						slog.Error("cannot save transfer history", "err", err)
 					}
 
 					runtime.EventsEmit(a.ctx, "receiving-failed", map[string]interface{}{
@@ -60,8 +58,6 @@ func (a *App) HandleConnection(conn transport.Connection) {
 					})
 				}
 			}
-
-			log.Printf("Peer Info %v\n", peer)
 
 			a.discovery.RemovePeerById(peer.ID)
 
@@ -76,18 +72,18 @@ func (a *App) HandleConnection(conn transport.Connection) {
 			// and Stop would wait for that loop to finish.
 			err := peerSession.Close()
 			if err != nil {
-				log.Printf("Error stopping peer: %v", err)
+				slog.Warn("cannot close session", "peer", peer.Name, "err", err)
 				return
 			}
 		}
 	})
 
 	peerSession.OnError(func(err error) {
-		log.Printf("Session error %v\n", err)
+		slog.Warn("session error", "err", err)
 	})
 
 	peerSession.OnFileOffer(func(peerId string, transferId string, rootEntries []*pb.RootEntry, totalSize int64) {
-		log.Printf("Peer session on file offer in handler %v %v %v\n", peerId, rootEntries, totalSize)
+		slog.Info("files offered", "peerId", peerId, "transferId", transferId, "items", len(rootEntries), "bytes", totalSize)
 
 		var newFiles []domain.FileMetadata
 
@@ -100,9 +96,6 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 			a.transferRegistry.AddTransferredFile(peerId, transferId, rootEntry.GetId(), rootEntry.Name, transfer.Pending, 0, rootEntry.Size, transfer.Incoming)
 			newFiles = append(newFiles, newFile)
-			if registry, ok := a.transferRegistry.GetTransferRegistryByRootId(rootEntry.GetId()); ok {
-				log.Printf("Transfer Registry: %v %v\n", registry.RootID, registry.Status)
-			}
 		}
 		peer := peerSession.GetPeerInfo()
 
@@ -123,7 +116,6 @@ func (a *App) HandleConnection(conn transport.Connection) {
 		a.mu.Unlock()
 
 		if a.currentSettings().IsPermissionRequiredToSendFiles {
-			log.Printf("Sender Info transfer ID %v", transferId)
 			runtime.EventsEmit(a.ctx, "permission-request", senderInfo)
 		} else {
 			maap := make(map[string]bool)

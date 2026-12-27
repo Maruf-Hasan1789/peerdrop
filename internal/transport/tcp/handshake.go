@@ -3,16 +3,15 @@ package transport
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
-	"github.com/labstack/gommon/log"
 	"google.golang.org/protobuf/proto"
 )
 
 func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) error {
-	log.Printf("Here in handshake\n")
 	_ = conn.conn.SetDeadline(time.Now().Add(30 * time.Second))
 
 	defer conn.conn.SetDeadline(time.Time{})
@@ -27,15 +26,12 @@ func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) e
 	//receive hello
 	remoteHello, err := receiveHello(conn)
 
-	log.Printf("Received hello from %v\n", remoteHello)
 	if err != nil {
-		log.Printf("error receiving hello: %v", err)
 		return err
 	}
 
-	log.Printf("Remote Version = %v selfVersion = %v\n", remoteHello.GetVersion(), peer.Version)
 	if remoteHello.GetVersion() != peer.Version {
-		return fmt.Errorf("version mismatch")
+		return fmt.Errorf("version mismatch: peer has %q, this device %q", remoteHello.GetVersion(), peer.Version)
 	}
 
 	if conn.role == inbound {
@@ -43,8 +39,6 @@ func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) e
 			return err
 		}
 	}
-
-	log.Printf("Remote Hello %v", remoteHello)
 
 	remotePeer := discovery.Peer{
 		ID:       remoteHello.GetId(),
@@ -56,15 +50,12 @@ func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) e
 
 	conn.peer = remotePeer
 
-	log.Printf("Connected to %v\n", remotePeer)
-
-	log.Printf("Connection peer %v", conn.peer)
+	slog.Info("connected", "peer", remotePeer.Name, "peerId", remotePeer.ID)
 
 	return nil
 }
 
 func sendHello(ctx context.Context, conn Connection, peer *discovery.Peer) error {
-	log.Printf("Sending Hello %v\n", peer)
 	hello := &pb.Hello{
 		Id:       peer.ID,
 		Name:     peer.Name,
@@ -73,7 +64,6 @@ func sendHello(ctx context.Context, conn Connection, peer *discovery.Peer) error
 		UserName: peer.UserName,
 	}
 
-	log.Printf("Marshalling Hello %v\n", hello)
 	msg := &pb.Message{
 		Payload: &pb.Message_Hello{
 			Hello: hello,
@@ -93,14 +83,12 @@ func receiveHello(conn *tcpConnection) (*pb.Hello, error) {
 	header, _, err := conn.receive(maxHelloBytes)
 
 	if err != nil {
-		log.Printf("Error while receiving from connection %v\n", err)
 		return nil, err
 	}
 
 	msg := &pb.Message{}
 
 	if err = proto.Unmarshal(header, msg); err != nil {
-		log.Printf("Error while unmarshalling Header in Hello\n")
 		return nil, err
 	}
 

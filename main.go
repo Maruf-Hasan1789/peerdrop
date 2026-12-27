@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"embed"
-	"log"
+	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/app"
@@ -20,20 +22,36 @@ var wailsApp *app.App
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// setupLogging writes logs to stderr. Set PEERDROP_LOG=debug for details.
+func setupLogging() {
+	level := slog.LevelInfo
+	if strings.EqualFold(os.Getenv("PEERDROP_LOG"), "debug") {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+}
+
+func fatal(msg string, err error) {
+	slog.Error(msg, "err", err)
+	os.Exit(1)
+}
+
 func main() {
+	setupLogging()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	listener, err := transport.NewListener()
 
 	if err != nil {
-		log.Fatal("Error while creating listener ", err)
+		fatal("cannot listen for connections", err)
 	}
 
 	port := listener.GetPort()
 
 	if port == -1 {
-		log.Fatal("Error while creating listener port ", port)
+		fatal("listener has no port", nil)
 	}
 
 	selfPeer := discovery.GetSelfPeer(port)
@@ -43,7 +61,7 @@ func main() {
 	settings, err := app.LoadOrCreateSettings()
 
 	if err != nil {
-		log.Printf("Error loading settings: %v", err)
+		fatal("cannot load settings", err)
 	}
 	var userName string
 
@@ -58,7 +76,7 @@ func main() {
 	go func() {
 		err := d.Register(ctx, selfPeer, userName)
 		if err != nil {
-			log.Printf("Error registering peer: %v", err)
+			slog.Error("cannot announce this device", "err", err)
 			cancel()
 		}
 	}()
@@ -68,7 +86,7 @@ func main() {
 
 		err := d.Browse(ctx, *selfPeer)
 		if err != nil {
-			log.Println(err)
+			slog.Error("cannot browse for devices", "err", err)
 			cancel()
 		}
 
@@ -76,16 +94,13 @@ func main() {
 		for range ticker.C {
 			err := d.Browse(ctx, *selfPeer)
 			if err != nil {
-				log.Println(err)
+				slog.Error("cannot browse for devices", "err", err)
 				cancel()
 			}
 		}
 
 	}()
 
-	if err != nil {
-		log.Printf("Error while listening")
-	}
 	transferRegistry := transfer.NewRegistry()
 
 	wailsApp = app.NewApp(d, transferRegistry, selfPeer)
@@ -112,10 +127,8 @@ func main() {
 		},
 	})
 	if err != nil {
-		log.Printf("Error :%v\n", err)
+		slog.Error("app stopped with an error", "err", err)
 		cancel()
 	}
-
-	log.Printf("Listening on port %v\n", port)
 
 }

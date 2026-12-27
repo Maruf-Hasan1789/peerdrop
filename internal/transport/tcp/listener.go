@@ -3,11 +3,11 @@ package transport
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
-	"github.com/labstack/gommon/log"
 )
 
 // maxPendingHandshakes bounds how many incoming connections may be in the
@@ -22,7 +22,6 @@ func NewListener() (*Listener, error) {
 	listener, err := net.Listen("tcp", ":0")
 
 	if err != nil {
-		log.Printf("Couldn't listen to tcp %v\n", err.Error())
 		return nil, err
 	}
 
@@ -43,7 +42,7 @@ func (listener *Listener) Serve(ctx context.Context, selfPeer *discovery.Peer, h
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return
 			}
-			log.Printf("Accept failed, retrying in %v: %v\n", backoff, err)
+			slog.Warn("accept failed, retrying", "in", backoff, "err", err)
 			select {
 			case <-time.After(backoff):
 			case <-ctx.Done():
@@ -59,7 +58,7 @@ func (listener *Listener) Serve(ctx context.Context, selfPeer *discovery.Peer, h
 		select {
 		case pending <- struct{}{}:
 		default:
-			log.Printf("Too many connections waiting for hello; dropping %v\n", raw.RemoteAddr())
+			slog.Warn("too many connections waiting for hello, dropping one", "from", raw.RemoteAddr())
 			_ = raw.Close()
 			continue
 		}
@@ -68,7 +67,7 @@ func (listener *Listener) Serve(ctx context.Context, selfPeer *discovery.Peer, h
 			conn, err := acceptHandshake(ctx, raw, selfPeer)
 			<-pending
 			if err != nil {
-				log.Printf("Hello from %v failed: %v\n", raw.RemoteAddr(), err)
+				slog.Warn("hello failed", "from", raw.RemoteAddr(), "err", err)
 				return
 			}
 			handle(conn)

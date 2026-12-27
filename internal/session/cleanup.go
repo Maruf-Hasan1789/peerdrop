@@ -3,11 +3,10 @@ package session
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/labstack/gommon/log"
 )
 
 // trackCreated records paths this session created for an incoming root, in
@@ -53,7 +52,7 @@ func (p *PeerSession) DiscardIncomingRoot(rootId string) {
 	for i := len(paths) - 1; i >= 0; i-- {
 		err := os.Remove(paths[i])
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("Could not remove partial download %v: %v\n", paths[i], err)
+			slog.Warn("cannot remove partial download", "path", paths[i], "err", err)
 		}
 	}
 }
