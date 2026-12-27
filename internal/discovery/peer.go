@@ -11,10 +11,6 @@ import (
 	"github.com/grandcat/zeroconf"
 )
 
-type ActivePeers struct {
-	Peers []*Peer
-}
-
 type Peer struct {
 	ID        string
 	Name      string
@@ -50,7 +46,6 @@ func ToPeerDTO(p Peer) PeerDTO {
 }
 
 func NewPeerFromEntry(e *zeroconf.ServiceEntry) *Peer {
-	//log.Printf("NewPeerFromEntry %v\n", e.Text)
 	userName := parseUserName(e.Text)
 
 	if len(userName) == 0 {

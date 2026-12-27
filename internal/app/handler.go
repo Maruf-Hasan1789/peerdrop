@@ -40,7 +40,6 @@ func (a *App) HandleConnection(conn transport.Connection) {
 		log.Printf("Here in handler go line 45\n")
 		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
 		if a.ctx != nil {
-			//a.transferRegistry.PauseAllByPeerId(peer.ID)
 			log.Printf("Emitting Events\n")
 
 			transferRegistry := a.transferRegistry.GetAllTransfersByPeerId(peer.ID)

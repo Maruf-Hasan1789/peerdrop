@@ -24,7 +24,6 @@ type App struct {
 	discovery          *discovery.Discovery
 	settings           *Settings // guarded by settingsMu
 	settingsMu         sync.Mutex
-	permissionManager  *PermissionManager
 	transferRegistry   *transfer.Registry
 	pendingPermissions map[string]pendingPermission
 	mu                 sync.Mutex
@@ -59,18 +58,11 @@ func (a *App) Startup(ctx context.Context, settings *Settings) {
 	a.settingsMu.Lock()
 	a.settings = settings
 	a.settingsMu.Unlock()
-	//a.permissionManager = permissionManager
 	_, err := loadOrCreateTransferHistory()
 
 	if err != nil {
 		log.Printf("Error loading sent transfer history: %v", err)
 	}
-}
-
-func (a *App) Name(name string) string {
-	log.Printf("Random event from go")
-	runtime.EventsEmit(a.ctx, "randomEvent", name)
-	return name
 }
 
 func (a *App) bindSession(p *session.PeerSession) {
@@ -113,7 +105,6 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 
 	p.OnTransferStart(func(peerId string, transferId string, rootId string, rootName string) {
-		//log.Printf("Transfer Started \n")
 		//need to update the transferred bytes and totalbytes in future
 		a.transferRegistry.AddTransferredFile(peerId, transferId, rootId, rootName, transfer.InProgress, 0, 0, transfer.Outgoing)
 		if a.ctx != nil {
@@ -147,7 +138,6 @@ func (a *App) bindSession(p *session.PeerSession) {
 	})
 
 	p.OnTransferProgress(func(peerId string, transferId string, rootId string, rootName string, progress float64) {
-		//log.Printf("On Transfer Progress \n")
 		runtime.EventsEmit(a.ctx, "transfer-progress", map[string]string{
 			"id":         rootId,
 			"peerId":     peerId,
@@ -241,7 +231,6 @@ func (a *App) ListPeers() []discovery.PeerDTO {
 
 func (a *App) OnPeerAdded(peer discovery.Peer) {
 	// 🔥 Notify frontend immediately
-	//log.Printf("On Peer Added 97 %v\n", peer.Name)
 	if a.ctx != nil {
 		log.Printf("peer added Event %v\n", peer.Name)
 		runtime.EventsEmit(a.ctx, "peer-connected", discovery.ToPeerDTO(peer))
@@ -302,7 +291,6 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 		_ = peerSession.Stop()
 		a.removeSession(peerId, peerSession)
 
-		//runtime.EventsEmit(a.ctx, "peer-disconnected", selectedPeerSession.)
 		log.Printf("Peer disconnected %v\n During sending", peerId)
 		a.discovery.RemovePeerById(peerId)
 		return err
