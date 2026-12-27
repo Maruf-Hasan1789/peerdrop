@@ -35,6 +35,21 @@ wails dev
 
 This will start the backend and frontend in development mode with hot reload.
 
+Set `PEERDROP_LOG=debug` for more detailed logs:
+
+```bash
+PEERDROP_LOG=debug wails dev
+```
+
+### Checks run by CI
+
+```bash
+go vet ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go test -race ./...
+cd frontend && npm run lint
+```
+
 ---
 
 

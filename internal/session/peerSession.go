@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -19,7 +20,6 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
 	"github.com/google/uuid"
-	"github.com/labstack/gommon/log"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"google.golang.org/protobuf/proto"
 )
@@ -198,7 +198,7 @@ func (p *PeerSession) readLoop(downloadPath string) {
 	// this session and report it as a disconnect.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("Recovered from panic in session with %v: %v\n%s", p.peer.Name, r, debug.Stack())
+			slog.Error("recovered from panic in session", "peer", p.peer.Name, "panic", r, "stack", string(debug.Stack()))
 			_ = p.Close()
 			p.handleDisconnect(fmt.Errorf("internal error: %v", r))
 		}
@@ -213,7 +213,7 @@ func (p *PeerSession) readLoop(downloadPath string) {
 			// A closed context means we ended the session on purpose (Close
 			// or Stop); only an unexpected loss is reported as a disconnect.
 			if p.ctx.Err() == nil {
-				log.Printf("Peer disconnected during reading %v\n", err)
+				slog.Debug("connection lost", "peer", p.peer.Name, "err", err)
 				p.handleDisconnect(err)
 			}
 			return
@@ -256,7 +256,7 @@ func (p *PeerSession) handleControl(msg *pb.Message, payload []byte, downloadPat
 		p.mu.Unlock()
 
 		if !ok {
-			log.Printf("Ignoring permission reply for unknown transfer %v\n", msg.GetId())
+			slog.Warn("ignoring permission reply for unknown transfer", "transferId", msg.GetId())
 			return
 		}
 
@@ -273,7 +273,6 @@ func (p *PeerSession) Send(msg *pb.Message, payload []byte) error {
 	header, err := proto.Marshal(msg)
 
 	if err != nil {
-		log.Printf("Error while sending msg = %v %v\n", msg, err)
 		return err
 	}
 
@@ -284,18 +283,10 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	permCh := p.waitForPermission(transferId)
 	rootEntries, rootPaths := getRootEntriesFromFilePaths(filePaths)
 
-	for _, rootEntry := range rootEntries {
-		files := rootEntry.GetFiles()
-		for _, file := range files {
-			log.Printf("Root Entry Name = %v FilePath %v\n", rootEntry.Name, file.Path)
-		}
-	}
-
 	err := p.SendHandshakesForFiles(rootEntries, transferId)
 
 	if err != nil {
 		p.forgetPermission(transferId)
-		log.Printf("Error sending handshake for files: %v\n", err)
 		return err
 	}
 
@@ -347,7 +338,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 func (p *PeerSession) SendRootEntry(transferId string, rootEntry *pb.RootEntry, rootPath string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("Recovered from panic sending %v: %v\n%s", rootEntry.GetName(), r, debug.Stack())
+			slog.Error("recovered from panic while sending", "name", rootEntry.GetName(), "panic", r, "stack", string(debug.Stack()))
 			p.reportTransferError(transferId, rootEntry, fmt.Errorf("internal error: %v", r))
 		}
 	}()
@@ -355,7 +346,6 @@ func (p *PeerSession) SendRootEntry(transferId string, rootEntry *pb.RootEntry, 
 	for _, file := range rootEntry.Files {
 		err := p.Sendfile(transferId, file, rootPath, rootEntry)
 		if err != nil {
-			log.Printf("Error sending file %v error : %v\n", file.Path, err)
 			return
 		}
 	}
@@ -399,7 +389,6 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 	f, err := os.Open(filePath)
 
 	if err != nil {
-		log.Printf("Error opening file %v: %v", fileMeta.Path, err)
 		p.reportTransferError(transferId, rootEntry, err)
 		return err
 	}
@@ -473,7 +462,6 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 		return nil
 	})
 	if err != nil {
-		log.Printf("Sending %v failed: %v\n", filePath, err)
 		p.reportTransferError(transferId, rootEntry, err)
 		return err
 	}
@@ -595,7 +583,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 		rootEntry, ok := p.rootEntries[f.rootId]
 		if !ok {
-			log.Printf("No root entry for file %v\n", f.fileMeta.Path)
+			slog.Error("no root entry for file", "path", f.fileMeta.Path)
 			return
 		}
 
@@ -611,7 +599,6 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 		f.path = savedPath
 
 		if _, started := p.rootReceivingProgress[rootEntry.GetId()]; !started {
-			log.Printf("Here rProgress not present")
 			rProgress := &RootProgress{
 				RootID:           rootEntry.GetId(),
 				TotalBytes:       rootEntry.GetSize(),
@@ -678,32 +665,32 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	if complete {
 		fileInfo, err := f.file.Stat()
 		if err != nil {
-			log.Printf("Error getting file size %v\n", err)
+			slog.Error("cannot stat received file", "path", f.path, "err", err)
 		}
 
 		err = f.file.Truncate(fileInfo.Size())
 
 		if err != nil {
-			log.Printf("Error truncating file %v: %v", f.fileMeta.Path, err)
+			slog.Error("cannot truncate received file", "path", f.path, "err", err)
 			return
 		}
 
 		err = f.file.Sync()
 
 		if err != nil {
-			log.Printf("Error syncing file %v: %v", f.fileMeta.Path, err)
+			slog.Error("cannot flush received file", "path", f.path, "err", err)
 			return
 		}
 
 		err = f.file.Sync()
 		if err != nil {
-			log.Printf("Error syncing file %v: %v", f.fileMeta.Path, err)
+			slog.Error("cannot flush received file", "path", f.path, "err", err)
 			return
 		}
 
 		_ = f.file.Close()
 
-		log.Printf("File received %v\n", f.path)
+		slog.Debug("file saved", "path", f.path)
 
 		if rProgress.TotalBytes == rProgress.TransferredBytes {
 			p.forgetCreated(rProgress.RootID)
@@ -726,7 +713,6 @@ func (p *PeerSession) GetPeerInfo() discovery.Peer {
 func (p *PeerSession) handleDisconnect(err error) {
 
 	if p.onDisconnected != nil {
-		log.Printf("Peer On Disconnected Provided: %v\n", p.peer.Name)
 		p.onDisconnected(p.peer)
 	}
 
@@ -810,7 +796,7 @@ func (p *PeerSession) isRootAllowed(rootId string) bool {
 // the connection. The read loop then ends and the disconnect handlers clean
 // up any partial downloads.
 func (p *PeerSession) protocolError(err error) {
-	log.Printf("Closing connection to %v: %v\n", p.peer.Name, err)
+	slog.Warn("closing connection", "peer", p.peer.Name, "err", err)
 	if p.onError != nil {
 		p.onError(err)
 	}
@@ -852,7 +838,7 @@ func getRootEntriesFromFilePaths(paths []string) ([]*pb.RootEntry, map[string]st
 	for _, path := range paths {
 		rootEntry, err := getRootEntryFromPath(path)
 		if err != nil {
-			log.Printf("Error getting file info: %v\n", err)
+			slog.Warn("cannot read item to send, skipping it", "path", path, "err", err)
 			continue
 		}
 
@@ -867,7 +853,6 @@ func getRootEntryFromPath(path string) (*pb.RootEntry, error) {
 	fileInfo, err := os.Stat(path)
 
 	if err != nil {
-		log.Printf("Error stating file %v: %v", path, err)
 		return nil, err
 	}
 

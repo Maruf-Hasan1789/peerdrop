@@ -2,10 +2,9 @@ package discovery
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
-
-	"github.com/labstack/gommon/log"
 )
 
 func getSecureLANInterfaces() ([]net.Interface, error) {
@@ -73,6 +72,6 @@ func getSecureLANInterfaces() ([]net.Interface, error) {
 		return nil, fmt.Errorf("no secure LAN interfaces found")
 	}
 
-	log.Printf("Secure Lan interfaces found: %v\n", result)
+	slog.Debug("LAN interfaces found", "count", len(result))
 	return result, nil
 }

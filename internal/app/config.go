@@ -3,11 +3,10 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/user"
 	"path/filepath"
-
-	"github.com/labstack/gommon/log"
 )
 
 type Settings struct {
@@ -22,11 +21,9 @@ type Settings struct {
 }
 
 func LoadOrCreateSettings() (*Settings, error) {
-	log.Info("Loading settings")
 	settingsFile, err := getSettingsFilePath()
 
 	if err != nil {
-		log.Printf("Error getting settings file path: %v", err)
 		return nil, err
 	}
 
@@ -45,14 +42,12 @@ func LoadOrCreateSettings() (*Settings, error) {
 
 		data, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			log.Printf("Error marshalling settings: %v", err)
 			return nil, fmt.Errorf("error while marshalling settings: %w", err)
 		}
 
 		err = os.WriteFile(*settingsFile, data, os.ModePerm)
 
 		if err != nil {
-			log.Printf("Error creating settings file %v: %v", *settingsFile, err)
 			return nil, fmt.Errorf("error while writing settings: %w", err)
 		}
 
@@ -62,7 +57,6 @@ func LoadOrCreateSettings() (*Settings, error) {
 	settings, err = readSettingsFile(*settingsFile)
 
 	if err != nil {
-		log.Printf("Error reading settings file %v: %v", *settingsFile, err)
 		return nil, err
 	}
 
@@ -72,7 +66,7 @@ func LoadOrCreateSettings() (*Settings, error) {
 func getHostUserName() string {
 	u, err := user.Current()
 	if err != nil {
-		fmt.Println("Error:", err)
+		slog.Warn("cannot look up the user name", "err", err)
 		return "User"
 	}
 
@@ -87,7 +81,6 @@ func getSettingsFilePath() (*string, error) {
 
 	appConfigDir := filepath.Join(userConfigDir, "PeerDrop")
 
-	log.Printf("Loading settings from %v", appConfigDir)
 	err = os.MkdirAll(appConfigDir, os.ModePerm)
 
 	if err != nil {
@@ -101,21 +94,17 @@ func getSettingsFilePath() (*string, error) {
 
 func readSettingsFile(settingsFile string) (*Settings, error) {
 	var settings Settings
-	log.Infof("Reading settings file %v", settingsFile)
 	data, err := os.ReadFile(settingsFile)
 
 	if err != nil {
-		log.Printf("Error reading settings file %v: %v", settingsFile, err)
 		return nil, fmt.Errorf("error while reading settings: %w", err)
 	}
 
 	err = json.Unmarshal(data, &settings)
 
 	if err != nil {
-		log.Printf("Error unmarshalling settings file %v: %v", settingsFile, err)
 		return nil, fmt.Errorf("error while unmarshalling settings: %w", err)
 	}
 
-	fmt.Printf("Settings file contents: %v\n", string(data))
 	return &settings, nil
 }

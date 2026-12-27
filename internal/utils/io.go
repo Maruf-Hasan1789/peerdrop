@@ -1,7 +1,7 @@
 package utils
 
 import (
-	"log"
+	"log/slog"
 	"net"
 	"os"
 )
@@ -13,7 +13,8 @@ func GetLocalIps() []net.IP {
 	ifaces, err := net.Interfaces()
 
 	if err != nil {
-		log.Fatal("Error while getting local ips")
+		slog.Error("cannot list network interfaces", "err", err)
+		os.Exit(1)
 	}
 
 	for _, iface := range ifaces {

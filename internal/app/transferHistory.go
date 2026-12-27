@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/labstack/gommon/log"
 )
 
 type transferHistoryList struct {
@@ -28,27 +26,22 @@ type transferHistory struct {
 var transferHistories transferHistoryList
 
 func loadOrCreateTransferHistory() ([]transferHistory, error) {
-	log.Info("Loading transfer history")
 	historyFile, err := getHistoryFilePath()
 
 	if err != nil {
-		log.Printf("Error loading sent transfer history: %v", err)
 		return nil, err
 	}
 
 	if _, err := os.Stat(historyFile); os.IsNotExist(err) {
-		log.Printf("Sent transfer history not found")
 		err := os.WriteFile(historyFile, []byte("[]"), 0644)
 
 		if err != nil {
-			log.Printf("Error creating sent transfer history: %v", err)
 			return nil, err
 		}
 	}
 
 	filesHistory, err := readFileHistory(historyFile)
 	if err != nil {
-		log.Printf("Error loading sent transfer history: %v", err)
 		return nil, err
 	}
 
@@ -93,7 +86,6 @@ func getHistoryFilePath() (string, error) {
 }
 
 func addNewTransferFileHistory(peer string, fileName string, transferType string, status string, rootId string) error {
-	fmt.Printf("rootId ID for future update %v\n", rootId) //may need transfer Id here
 	fileHistories, err := loadOrCreateTransferHistory()
 
 	if err != nil {
@@ -154,7 +146,7 @@ func saveTransferFileHistoriesInDisk(sentFilesList []transferHistory) error {
 func clearTransferHistories() error {
 	historyFilePath, err := getHistoryFilePath()
 	if err != nil {
-		log.Printf("Error loading sent transfer history: %v", err)
+		return err
 	}
 
 	file, err := os.OpenFile(historyFilePath, os.O_TRUNC|os.O_WRONLY|os.O_CREATE, 0644)
@@ -166,7 +158,6 @@ func clearTransferHistories() error {
 
 	_, err = file.Write([]byte("[]"))
 	if err != nil {
-		log.Printf("Error clearing sent transfer history: %v\n", err)
 		return fmt.Errorf("failed to write empty array: %v", err)
 	}
 

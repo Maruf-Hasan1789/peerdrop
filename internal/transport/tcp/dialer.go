@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
-	"github.com/labstack/gommon/log"
 )
 
 // ErrNoAddress is returned when a peer has no address to dial.
@@ -25,7 +24,6 @@ func (dialer *Dialer) Dial(ctx context.Context, peer discovery.Peer, selfPeer *d
 	conn, err := net.Dial("tcp", address)
 
 	if err != nil {
-		log.Printf("Error occurred while connecting %v\n", err)
 		return nil, err
 	}
 

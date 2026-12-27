@@ -2,10 +2,10 @@ package discovery
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/grandcat/zeroconf"
-	"github.com/labstack/gommon/log"
 )
 
 func (d *Discovery) Browse(ctx context.Context, selfPeer Peer) error {
@@ -14,7 +14,6 @@ func (d *Discovery) Browse(ctx context.Context, selfPeer Peer) error {
 	ifaces, err := getSecureLANInterfaces()
 
 	if err != nil {
-		log.Printf("Error getting secure LAN interfaces: %v", err)
 		return err
 	}
 
@@ -35,7 +34,7 @@ func (d *Discovery) consumeEntries(ctx context.Context, entries <-chan *zeroconf
 			return
 		case e, ok := <-entries:
 			if !ok {
-				log.Printf("Browsing stopped\n")
+				slog.Debug("browsing stopped")
 				return
 			}
 
