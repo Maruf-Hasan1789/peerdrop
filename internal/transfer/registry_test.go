@@ -20,7 +20,7 @@ func TestRegistryConcurrentUse(t *testing.T) {
 				for _, tr := range r.GetAllTransfersByPeerId("peer") {
 					_ = tr.Status
 				}
-				r.RemoveFileRegistryUponCompletion("peer", id)
+				r.Remove("peer", id)
 			}
 		}(i)
 	}

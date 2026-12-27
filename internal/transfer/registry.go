@@ -41,7 +41,8 @@ func (r *Registry) AddTransferredFile(peerId string, transferId, rootId string, 
 	return t
 }
 
-func (r *Registry) RemoveFileRegistryUponCompletion(peerId string, rootId string) {
+// Remove forgets a transfer that finished, failed or was declined.
+func (r *Registry) Remove(peerId string, rootId string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.byRootId, rootId)
