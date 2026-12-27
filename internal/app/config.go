@@ -46,14 +46,14 @@ func LoadOrCreateSettings() (*Settings, error) {
 		data, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
 			log.Printf("Error marshalling settings: %v", err)
-			return nil, fmt.Errorf("Error while marshalling settings %v\n", err)
+			return nil, fmt.Errorf("error while marshalling settings: %w", err)
 		}
 
 		err = os.WriteFile(*settingsFile, data, os.ModePerm)
 
 		if err != nil {
 			log.Printf("Error creating settings file %v: %v", *settingsFile, err)
-			return nil, fmt.Errorf("Error while writing settings %v\n", err)
+			return nil, fmt.Errorf("error while writing settings: %w", err)
 		}
 
 		return settings, nil
@@ -82,7 +82,7 @@ func getHostUserName() string {
 func getSettingsFilePath() (*string, error) {
 	userConfigDir, err := os.UserConfigDir()
 	if err != nil {
-		return nil, fmt.Errorf("Error while getting user Config %v\n", err)
+		return nil, fmt.Errorf("error while getting user Config: %w", err)
 	}
 
 	appConfigDir := filepath.Join(userConfigDir, "PeerDrop")
@@ -91,7 +91,7 @@ func getSettingsFilePath() (*string, error) {
 	err = os.MkdirAll(appConfigDir, os.ModePerm)
 
 	if err != nil {
-		return nil, fmt.Errorf("Error while creating user Config %v\n", err)
+		return nil, fmt.Errorf("error while creating user Config: %w", err)
 	}
 
 	settingsFile := filepath.Join(appConfigDir, "settings.json")
@@ -106,14 +106,14 @@ func readSettingsFile(settingsFile string) (*Settings, error) {
 
 	if err != nil {
 		log.Printf("Error reading settings file %v: %v", settingsFile, err)
-		return nil, fmt.Errorf("Error while reading settings %v\n", err)
+		return nil, fmt.Errorf("error while reading settings: %w", err)
 	}
 
 	err = json.Unmarshal(data, &settings)
 
 	if err != nil {
 		log.Printf("Error unmarshalling settings file %v: %v", settingsFile, err)
-		return nil, fmt.Errorf("Error while unmarshalling settings %v\n", err)
+		return nil, fmt.Errorf("error while unmarshalling settings: %w", err)
 	}
 
 	fmt.Printf("Settings file contents: %v\n", string(data))

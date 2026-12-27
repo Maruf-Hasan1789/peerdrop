@@ -610,11 +610,9 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 		f.file = file
 		f.path = savedPath
 
-		rProgress, ok := p.rootReceivingProgress[rootEntry.GetId()]
-
-		if !ok {
+		if _, started := p.rootReceivingProgress[rootEntry.GetId()]; !started {
 			log.Printf("Here rProgress not present")
-			rProgress = &RootProgress{
+			rProgress := &RootProgress{
 				RootID:           rootEntry.GetId(),
 				TotalBytes:       rootEntry.GetSize(),
 				TransferredBytes: 0,
