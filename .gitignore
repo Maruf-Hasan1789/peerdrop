@@ -33,6 +33,10 @@ go.work.sum
 
 # PeerDrop binary
 /peerdrop
+/peerdropApp
+
+# macOS folder metadata
+.DS_Store
 frontend/node_modules
 frontend/dist/
 /build
