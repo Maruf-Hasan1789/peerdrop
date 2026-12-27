@@ -26,9 +26,7 @@ func (c *fakeConn) PeerInfo() discovery.Peer         { return discovery.Peer{Nam
 func newReceiveSession(t *testing.T) (*PeerSession, *fakeConn) {
 	t.Helper()
 	conn := &fakeConn{}
-	p := NewPeerSession(context.Background(), conn, testConfig())
-	p.emit = func(context.Context, string, ...interface{}) {}
-	return p, conn
+	return NewPeerSession(context.Background(), conn, testConfig(), NopEvents{}), conn
 }
 
 func validOffer() *pb.Handshake {
@@ -42,10 +40,18 @@ func validOffer() *pb.Handshake {
 	}
 }
 
-func offer(p *PeerSession, h *pb.Handshake) (offered bool) {
-	p.onFileOffer = func(string, string, []*pb.RootEntry, int64) { offered = true }
+type offerFlag struct {
+	NopEvents
+	offered bool
+}
+
+func (o *offerFlag) FilesOffered(*PeerSession, string, []*pb.RootEntry, int64) { o.offered = true }
+
+func offer(p *PeerSession, h *pb.Handshake) bool {
+	flag := &offerFlag{}
+	p.events = flag
 	p.handleHandshake(&pb.Message{Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}}, nil, "")
-	return offered
+	return flag.offered
 }
 
 func chunkMsg(index int32, offset int64, data []byte) *pb.Message {

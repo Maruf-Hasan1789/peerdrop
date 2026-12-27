@@ -160,20 +160,24 @@ func (p *testPeer) disconnected() {
 	p.record("disconnected")
 }
 
-func (p *testPeer) listen() {
-	p.emit = func(_ context.Context, name string, data ...interface{}) {
-		if name == "receiving-started" {
-			p.record("receiving " + data[0].(map[string]string)["file"])
-		}
-	}
-	p.OnFileOffer(func(_, transferId string, roots []*pb.RootEntry, _ int64) { p.answer(transferId, roots) })
-	p.OnFileReceived(func(_, rootId, name string) { p.received(rootId, name) })
-	p.OnTransferStart(func(_, _, _, name string) { p.record("sending " + name) })
-	p.OnTransferCompletion(func(_, _, _, name string) { p.record("sent " + name) })
-	p.OnTransferError(func(_, _, _, name string, _ error) { p.record("failed " + name) })
-	p.OnTransferPermissionDenied(func(_, transferId string, _ []*pb.RootEntry) { p.record("declined " + transferId) })
-	p.OnDisconnected(func(discovery.Peer) { p.disconnected() })
+// recorder forwards a session's events to its testPeer.
+type recorder struct {
+	NopEvents
+	*testPeer
 }
+
+func (r recorder) FilesOffered(_ *PeerSession, transferId string, roots []*pb.RootEntry, _ int64) {
+	r.answer(transferId, roots)
+}
+func (r recorder) ReceiveStarted(_ *PeerSession, i Item, _ int64) { r.record("receiving " + i.Name) }
+func (r recorder) ReceiveCompleted(_ *PeerSession, i Item)        { r.received(i.ID, i.Name) }
+func (r recorder) SendStarted(_ *PeerSession, i Item)             { r.record("sending " + i.Name) }
+func (r recorder) SendCompleted(_ *PeerSession, i Item)           { r.record("sent " + i.Name) }
+func (r recorder) SendFailed(_ *PeerSession, i Item, _ error)     { r.record("failed " + i.Name) }
+func (r recorder) SendDeclined(_ *PeerSession, transferId string, _ []*pb.RootEntry) {
+	r.record("declined " + transferId)
+}
+func (r recorder) Disconnected(*PeerSession) { r.disconnected() }
 
 // connectPeers returns two sessions joined by a real TCP connection. wrap,
 // if set, can replace the first peer's side of it, e.g. to cut it off.
@@ -199,12 +203,12 @@ func connectPeers(t *testing.T, wrap func(net.Conn) net.Conn) (*testPeer, *testP
 
 	side := func(conn net.Conn, self, other string) *testPeer {
 		p := &testPeer{
-			PeerSession: NewPeerSession(context.Background(),
-				tcp.NewTCPConnection(conn, discovery.Peer{ID: other, Name: other}, 0), transport2.DefaultConfig()),
 			t: t, downloads: t.TempDir(),
 			changed: make(chan struct{}), pending: map[string]string{},
 		}
-		p.listen()
+		p.PeerSession = NewPeerSession(context.Background(),
+			tcp.NewTCPConnection(conn, discovery.Peer{ID: other, Name: other}, 0),
+			transport2.DefaultConfig(), recorder{testPeer: p})
 		return p
 	}
 	first, second := side(a, "first", "second"), side(b, "second", "first")
