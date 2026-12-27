@@ -35,8 +35,14 @@ function isSent(item) {
     return (item.transfer_type || "").toUpperCase() === "SENT";
 }
 
-function isCompleted(item) {
-    return (item.status || "").toUpperCase() === "COMPLETED";
+const STATUS_VIEW = {
+    COMPLETED: ["Completed", "is-ok"],
+    DECLINED: ["Declined", ""],
+    FAILED: ["Failed", "is-failed"],
+};
+
+function statusView(item) {
+    return STATUS_VIEW[(item.status || "").toUpperCase()] || STATUS_VIEW.FAILED;
 }
 
 function dayKey(ms) {
@@ -65,7 +71,7 @@ function timeLabel(ms) {
 
 function rowHtml(item) {
     const sent = isSent(item);
-    const ok = isCompleted(item);
+    const [statusText, statusClass] = statusView(item);
     const type = fileTypeOf(item.file_name);
     const peer = escapeHtml(item.peer || "Unknown device");
     return `
@@ -85,7 +91,7 @@ function rowHtml(item) {
             </div>
             <div class="history-side">
                 <span class="history-time">${timeLabel(item.time_stamp)}</span>
-                <span class="status-dot ${ok ? "is-ok" : "is-failed"}">${ok ? "Completed" : "Failed"}</span>
+                <span class="status-dot ${statusClass}">${statusText}</span>
             </div>
         </div>`;
 }

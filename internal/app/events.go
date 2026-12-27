@@ -24,12 +24,6 @@ func (a *App) emit(name string, data any) {
 	}
 }
 
-func saveHistory(peer discovery.Peer, name, direction, status, id string) {
-	if err := addNewTransferFileHistory(peer.UserName, name, direction, status, id); err != nil {
-		slog.Error("cannot save transfer history", "err", err)
-	}
-}
-
 // peerGone tells the frontend a peer disconnected and ends its session.
 func (a *App) peerGone(s *session.PeerSession) {
 	peer := s.GetPeerInfo()
@@ -76,8 +70,8 @@ func (e outgoingEvents) SendProgress(s *session.PeerSession, item session.Item, 
 func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item) {
 	peer := s.GetPeerInfo()
 	slog.Info("sent", "name", item.Name, "peerId", peer.ID)
-	e.app.transferRegistry.RemoveFileRegistryUponCompletion(peer.ID, item.ID)
-	saveHistory(peer, item.Name, "SENT", "COMPLETED", item.TransferID)
+	e.app.transferRegistry.Remove(peer.ID, item.ID)
+	e.app.record(peer, item.TransferID, item.Name, directionSent, statusCompleted)
 	e.app.emit("transfer-complete", sendPayload(s, item, "file"))
 }
 
@@ -85,23 +79,22 @@ func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, er
 	peer := s.GetPeerInfo()
 	slog.Warn("sending failed", "name", item.Name, "peerId", peer.ID, "err", err)
 	e.app.removeSession(peer.ID, s)
-	for _, t := range e.app.transferRegistry.GetAllTransfersByPeerId(peer.ID) {
-		if (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Outgoing {
-			saveHistory(peer, t.RootName, "SENT", "FAILED", t.RootID)
-		}
-	}
+	// Each item reports its own failure, so record only this one.
+	e.app.transferRegistry.Remove(peer.ID, item.ID)
+	e.app.record(peer, item.TransferID, item.Name, directionSent, statusFailed)
 	e.app.emit("transfer-failed", sendPayload(s, item, "file"))
 }
 
 func (e outgoingEvents) SendDeclined(s *session.PeerSession, transferId string, roots []*pb.RootEntry) {
-	peerId := s.GetPeerInfo().ID
-	slog.Info("receiver declined transfer", "peerId", peerId, "transferId", transferId)
+	peer := s.GetPeerInfo()
+	slog.Info("receiver declined transfer", "peerId", peer.ID, "transferId", transferId)
 	names := make([]string, 0, len(roots))
 	for _, r := range roots {
 		names = append(names, r.GetName())
+		e.app.record(peer, transferId, r.GetName(), directionSent, statusDeclined)
 	}
 	e.app.emit("transfer-permission-denied", map[string]interface{}{
-		"peerId":     peerId,
+		"peerId":     peer.ID,
 		"transferId": transferId,
 		"files":      names,
 	})
@@ -132,7 +125,7 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	}
 
 	a.mu.Lock()
-	a.pendingPermissions[transferId] = pendingPermission{session: s}
+	a.pendingPermissions[transferId] = pendingPermission{session: s, roots: roots}
 	a.mu.Unlock()
 
 	if a.currentSettings().IsPermissionRequiredToSendFiles {
@@ -146,13 +139,8 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 		return
 	}
 
-	all := make(map[string]bool, len(files))
-	for _, f := range files {
-		all[f.ID] = true
-	}
 	a.ReceiveFilePermission(peer.ID, transferId, FileReceivePermissionResponse{
-		Mode:  pb.PermissionMode_PERMISSION_MODE_ALL,
-		Files: all,
+		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
 	})
 }
 
@@ -177,8 +165,8 @@ func (e incomingEvents) ReceiveProgress(_ *session.PeerSession, item session.Ite
 func (e incomingEvents) ReceiveCompleted(s *session.PeerSession, item session.Item) {
 	peer := s.GetPeerInfo()
 	slog.Info("received", "name", item.Name, "peerId", peer.ID)
-	e.app.transferRegistry.RemoveFileRegistryUponCompletion(peer.ID, item.ID)
-	saveHistory(peer, item.Name, "RECEIVED", "COMPLETED", item.ID)
+	e.app.transferRegistry.Remove(peer.ID, item.ID)
+	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusCompleted)
 	e.app.emit("file-received", map[string]interface{}{
 		"id":   item.ID,
 		"file": item.Name,
@@ -197,7 +185,8 @@ func (e incomingEvents) Disconnected(s *session.PeerSession) {
 		if (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Incoming {
 			slog.Warn("receiving failed", "name", t.RootName, "peerId", peer.ID)
 			s.DiscardIncomingRoot(t.RootID)
-			saveHistory(peer, t.RootName, "RECEIVED", "FAILED", t.RootID)
+			e.app.transferRegistry.Remove(peer.ID, t.RootID)
+			e.app.record(peer, t.TransferId, t.RootName, directionReceived, statusFailed)
 			e.app.emit("receiving-failed", map[string]interface{}{
 				"peerId": peer.ID,
 				"Id":     t.RootID,

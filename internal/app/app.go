@@ -24,6 +24,7 @@ type App struct {
 	settings           *Settings // guarded by settingsMu
 	settingsMu         sync.Mutex
 	transferRegistry   *transfer.Registry
+	history            history
 	pendingPermissions map[string]pendingPermission
 	mu                 sync.Mutex
 	selfPeer           *discovery.Peer
@@ -36,8 +37,10 @@ type App struct {
 	emitEvent func(name string, data any)
 }
 
+// pendingPermission is a file request the user has not answered.
 type pendingPermission struct {
 	session *session.PeerSession
+	roots   []*pb.RootEntry
 }
 
 type FileReceivePermissionResponse struct {
@@ -60,11 +63,6 @@ func (a *App) Startup(ctx context.Context, settings *Settings) {
 	a.settingsMu.Lock()
 	a.settings = settings
 	a.settingsMu.Unlock()
-	_, err := loadOrCreateTransferHistory()
-
-	if err != nil {
-		slog.Error("cannot load transfer history", "err", err)
-	}
 }
 
 func (a *App) RegisterSession(peerSession *session.PeerSession) {
@@ -292,106 +290,48 @@ func (a *App) PickDownloadFolder() (string, error) {
 	return dialog, err
 }
 
-func (a *App) GetTransferHistories() []transferHistory {
-	sentHistories, err := loadOrCreateTransferHistory()
-	if err != nil {
-		slog.Error("cannot load transfer history", "err", err)
-		return nil
-	}
-
-	return sentHistories
-}
-
+// ReceiveFilePermission answers a file request. Files says which items are
+// accepted when only some are; anything left out is declined.
 func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp FileReceivePermissionResponse) {
-
-	filePermissionControl := &pb.Control{
-		Action:  pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
-		Details: "Files permission",
-	}
-
-	if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_ALL
-		for rootId := range permResp.Files {
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.InProgress)
-		}
-
-	} else if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_NONE {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_NONE
-		for rootId := range permResp.Files {
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.Rejected)
-		}
-	} else {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_PARTIAL
-		var controls []*pb.FileControl
-
-		for rootId, isAllowed := range permResp.Files {
-			var transferStatus transfer.Status
-
-			if isAllowed {
-				transferStatus = transfer.InProgress
-			} else {
-				transferStatus = transfer.Rejected
-			}
-
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transferStatus)
-
-			controls = append(controls, &pb.FileControl{
-				FileId:  rootId,
-				Allowed: isAllowed,
-			})
-		}
-
-		filePermissionControl.Files = controls
-	}
-
-	permissionResponse := &pb.Message{
-		Version: int32(pb.Protocol_VERSION_V1),
-		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
-		Id:      transferId,
-		Payload: &pb.Message_Control{
-			Control: filePermissionControl,
-		},
-	}
-
 	a.mu.Lock()
-	p, ok := a.pendingPermissions[transferId]
+	request, ok := a.pendingPermissions[transferId]
 	delete(a.pendingPermissions, transferId)
 	a.mu.Unlock()
-
 	if !ok {
 		slog.Warn("no pending request for this answer", "transferId", transferId)
 		return
 	}
 
-	// Let the session accept chunks only for what the user allowed, before
-	// the sender is told it may start.
-	switch filePermissionControl.Mode {
-	case pb.PermissionMode_PERMISSION_MODE_ALL:
-		p.session.AllowRoots(transferId, true, nil)
-	case pb.PermissionMode_PERMISSION_MODE_PARTIAL:
-		var allowed []string
-		for rootId, isAllowed := range permResp.Files {
-			if isAllowed {
-				allowed = append(allowed, rootId)
-			}
+	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK, Mode: permResp.Mode}
+	peer := request.session.GetPeerInfo()
+	var accepted []string
+	for _, r := range request.roots {
+		allowed := permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL ||
+			permResp.Mode == pb.PermissionMode_PERMISSION_MODE_PARTIAL && permResp.Files[r.GetId()]
+		control.Files = append(control.Files, &pb.FileControl{FileId: r.GetId(), Allowed: allowed})
+		if allowed {
+			accepted = append(accepted, r.GetId())
+			a.transferRegistry.UpdateTransferRegistryStatusByRootId(r.GetId(), transfer.InProgress)
+		} else {
+			a.transferRegistry.Remove(peer.ID, r.GetId())
+			a.record(peer, transferId, r.GetName(), directionReceived, statusDeclined)
 		}
-		p.session.AllowRoots(transferId, false, allowed)
 	}
 
-	err := p.session.Send(permissionResponse, nil)
-	slog.Debug("answered file request", "transferId", transferId, "mode", filePermissionControl.Mode)
+	// Let the session accept chunks only for what the user allowed, before
+	// the sender is told it may start.
+	request.session.AllowRoots(transferId, false, accepted)
+	err := request.session.Send(&pb.Message{
+		Version: int32(pb.Protocol_VERSION_V1),
+		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
+		Id:      transferId,
+		Payload: &pb.Message_Control{Control: control},
+	}, nil)
 	if err != nil {
 		slog.Error("cannot answer file request", "transferId", transferId, "err", err)
 		return
 	}
-}
-
-func (a *App) ClearTransferHistory() {
-	err := clearTransferHistories()
-
-	if err != nil {
-		slog.Error("cannot clear transfer history", "err", err)
-	}
+	slog.Debug("answered file request", "transferId", transferId, "mode", control.Mode)
 }
 
 func (a *App) DisconnectPeer(peerId string) {
