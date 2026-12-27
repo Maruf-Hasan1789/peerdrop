@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
 	"sync"
 	"time"
 
@@ -20,7 +19,6 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -47,17 +45,7 @@ type PeerSession struct {
 	done      chan struct{}
 	closeOnce sync.Once
 
-	//event listeners
-	onDisconnected        func(peer discovery.Peer)
-	onError               func(err error)
-	fileReceivedListeners []func(peerId string, rootId string, rootName string)
-
-	onFileOffer                func(peerId string, transferId string, rootEntry []*pb.RootEntry, totalSize int64)
-	onTransferStart            func(peerId string, transferId string, rootId string, rootName string)
-	onTransferCompletion       func(peerId string, transferId string, rootId string, rootName string)
-	onTransferProgress         func(peerId string, transferId, rootId string, rootName string, progress float64)
-	onTransferError            func(peerId string, transferId string, rootId string, rootName string, err error)
-	onTransferPermissionDenied func(peerId string, transferId string, rootEntries []*pb.RootEntry)
+	events Events
 
 	//message handlers map
 	handlers               map[pb.MessageType]func(msg *pb.Message, payload []byte, downloadPath string)
@@ -86,10 +74,6 @@ type PeerSession struct {
 	allowedRoots  map[string]bool
 	transferRoots map[string][]string
 	allowMu       sync.Mutex
-
-	// emit sends an event to the UI. Tests replace it, because the Wails
-	// runtime exits the process when called outside the app.
-	emit func(ctx context.Context, name string, data ...interface{})
 }
 
 type RootProgress struct {
@@ -100,7 +84,7 @@ type RootProgress struct {
 	mu               sync.Mutex
 }
 
-func NewPeerSession(ctx context.Context, conn transport.Connection, config transport2.SessionConfig) *PeerSession {
+func NewPeerSession(ctx context.Context, conn transport.Connection, config transport2.SessionConfig, events Events) *PeerSession {
 	ctx, cancel := context.WithCancel(ctx)
 	p := &PeerSession{
 		ID:                     uuid.NewString(),
@@ -120,7 +104,7 @@ func NewPeerSession(ctx context.Context, conn transport.Connection, config trans
 		created:                make(map[string][]string),
 		allowedRoots:           make(map[string]bool),
 		transferRoots:          make(map[string][]string),
-		emit:                   runtime.EventsEmit,
+		events:                 events,
 	}
 
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = p.handleControl
@@ -147,7 +131,7 @@ func (p *PeerSession) Close() error {
 }
 
 // Stop closes the session and waits for its read loop to finish. Never call
-// it from a session callback (OnDisconnected, OnFileOffer, ...): those run
+// it from a session event (Disconnected, FilesOffered, ...): those run
 // on the read loop, which would then wait for itself. Use Close there.
 func (p *PeerSession) Stop() error {
 	err := p.Close()
@@ -159,39 +143,6 @@ func (p *PeerSession) Done() <-chan struct{} {
 	return p.done
 }
 
-func (p *PeerSession) OnDisconnected(fn func(peer discovery.Peer)) {
-	p.onDisconnected = fn
-}
-
-func (p *PeerSession) OnError(fn func(err error)) {
-	p.onError = fn
-}
-
-func (p *PeerSession) OnFileReceived(fn func(peerId string, rootId string, rootName string)) {
-	p.fileReceivedListeners = append(p.fileReceivedListeners, fn)
-}
-
-func (p *PeerSession) OnFileOffer(fn func(peerId string, transferId string, rootEntries []*pb.RootEntry, totalSize int64)) {
-	p.onFileOffer = fn
-}
-
-func (p *PeerSession) OnTransferStart(fn func(peerId string, transferId string, rootId string, rootName string)) {
-	p.onTransferStart = fn
-}
-
-func (p *PeerSession) OnTransferCompletion(fn func(peerId string, transferId string, rootId string, rootName string)) {
-	p.onTransferCompletion = fn
-}
-
-func (p *PeerSession) OnTransferProgress(fn func(peerId string, transferId, rootId string, rootName string, progress float64)) {
-	p.onTransferProgress = fn
-}
-func (p *PeerSession) OnTransferError(fn func(peerId string, transferId string, rootId string, rootName string, err error)) {
-	p.onTransferError = fn
-}
-func (p *PeerSession) OnTransferPermissionDenied(fn func(peerId string, transferId string, rootEntries []*pb.RootEntry)) {
-	p.onTransferPermissionDenied = fn
-}
 func (p *PeerSession) readLoop(downloadPath string) {
 	defer close(p.done)
 	// A bug in one connection must not take the whole app down: end only
@@ -227,9 +178,7 @@ func (p *PeerSession) handleMessage(header []byte, payload []byte, downloadPath 
 	msg := &pb.Message{}
 
 	if err := proto.Unmarshal(header, msg); err != nil {
-		if p.onError != nil {
-			p.onError(fmt.Errorf("invalid message: %w", err))
-		}
+		p.events.Error(p, fmt.Errorf("invalid message: %w", err))
 		return
 	}
 
@@ -238,9 +187,7 @@ func (p *PeerSession) handleMessage(header []byte, payload []byte, downloadPath 
 	if ok {
 		handler(msg, payload, downloadPath)
 	} else {
-		if p.onError != nil {
-			p.onError(fmt.Errorf("unknown message type: %s", msg.GetType()))
-		}
+		p.events.Error(p, fmt.Errorf("unknown message type: %s", msg.GetType()))
 	}
 }
 
@@ -296,9 +243,7 @@ func (p *PeerSession) SendToPeer(transferId string, filePaths []string) error {
 	case control := <-permCh:
 		if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_NONE {
 
-			if p.onTransferPermissionDenied != nil {
-				p.onTransferPermissionDenied(p.peer.ID, transferId, rootEntries)
-			}
+			p.events.SendDeclined(p, transferId, rootEntries)
 		} else if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_ALL {
 			for _, rootEntry := range rootEntries {
 				rootPath := rootPaths[rootEntry.GetId()]
@@ -379,7 +324,7 @@ func (p *PeerSession) SendHandshakesForFiles(rootEntries []*pb.RootEntry, transf
 }
 
 func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPath string, rootEntry *pb.RootEntry) error {
-	peerId := p.peer.ID
+	item := itemOf(transferId, rootEntry)
 	filePath := rootPath
 
 	if rootEntry.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
@@ -417,9 +362,7 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 	p.mu.Unlock()
 
 	if !ok {
-		if p.onTransferStart != nil {
-			p.onTransferStart(peerId, transferId, rootId, rootEntry.Name)
-		}
+		p.events.SendStarted(p, item)
 	}
 	hash := sha256.New()
 	err = forEachChunk(f, size, chunkSize, func(index int64, offset int64, data []byte) error {
@@ -454,10 +397,7 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 
 		if time.Since(rootSendProgress.LastEmit) > time.Second {
 			rootSendProgress.LastEmit = time.Now()
-			if p.onTransferProgress != nil {
-				progress := float64(rootSendProgress.TransferredBytes) / float64(rootSendProgress.TotalBytes)
-				p.onTransferProgress(peerId, transferId, rootId, rootEntry.Name, progress)
-			}
+			p.events.SendProgress(p, item, rootSendProgress.TransferredBytes, rootSendProgress.TotalBytes)
 		}
 		return nil
 	})
@@ -467,9 +407,7 @@ func (p *PeerSession) Sendfile(transferId string, fileMeta *pb.FileMeta, rootPat
 	}
 
 	if rootSendProgress.TotalBytes == rootSendProgress.TransferredBytes {
-		if p.onTransferCompletion != nil {
-			p.onTransferCompletion(peerId, transferId, rootId, rootEntry.Name)
-		}
+		p.events.SendCompleted(p, item)
 	}
 
 	return nil
@@ -607,12 +545,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 			}
 			p.rootReceivingProgress[rootEntry.GetId()] = rProgress
 
-			p.emit(p.ctx, "receiving-started", map[string]string{
-				"id":            f.rootId,
-				"file":          p.rootEntries[f.rootId].GetName(),
-				"totalChunks":   strconv.FormatInt(rProgress.TotalBytes, 10),
-				"totalReceived": "0",
-			})
+			p.events.ReceiveStarted(p, itemOf(msg.GetId(), rootEntry), rProgress.TotalBytes)
 		}
 	}
 
@@ -645,12 +578,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 	rProgress.mu.Unlock()
 
 	if time.Since(rProgress.LastEmit) >= time.Second {
-		p.emit(p.ctx, "receiving-progress", map[string]string{
-			"id":            rProgress.RootID,
-			"file":          p.rootEntries[rProgress.RootID].Name,
-			"totalBytes":    strconv.FormatInt(rProgress.TotalBytes, 10),
-			"totalReceived": strconv.FormatInt(rProgress.TransferredBytes, 10),
-		})
+		p.events.ReceiveProgress(p, itemOf(msg.GetId(), p.rootEntries[f.rootId]), rProgress.TransferredBytes, rProgress.TotalBytes)
 		rProgress.LastEmit = time.Now()
 	}
 
@@ -694,9 +622,7 @@ func (p *PeerSession) handleChunk(msg *pb.Message, payload []byte, downloadPath 
 
 		if rProgress.TotalBytes == rProgress.TransferredBytes {
 			p.forgetCreated(rProgress.RootID)
-			for _, fn := range p.fileReceivedListeners {
-				fn(p.peer.ID, rProgress.RootID, p.rootEntries[rProgress.RootID].Name)
-			}
+			p.events.ReceiveCompleted(p, itemOf(msg.GetId(), p.rootEntries[f.rootId]))
 		}
 
 		// Keep the entry, marked done, so a late duplicate chunk is ignored
@@ -712,12 +638,10 @@ func (p *PeerSession) GetPeerInfo() discovery.Peer {
 
 func (p *PeerSession) handleDisconnect(err error) {
 
-	if p.onDisconnected != nil {
-		p.onDisconnected(p.peer)
-	}
+	p.events.Disconnected(p)
 
-	if p.onError != nil && err != io.EOF {
-		p.onError(err)
+	if err != io.EOF {
+		p.events.Error(p, err)
 	}
 }
 
@@ -766,9 +690,7 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 	p.transferRoots[msg.GetId()] = rootIDs
 	p.allowMu.Unlock()
 
-	if p.onFileOffer != nil {
-		p.onFileOffer(p.peer.ID, msg.GetId(), roots, handshake.GetTotalSize())
-	}
+	p.events.FilesOffered(p, msg.GetId(), roots, handshake.GetTotalSize())
 }
 
 // AllowRoots records which roots of an offer the user accepted. Call it
@@ -804,9 +726,7 @@ func (p *PeerSession) isRootAllowed(rootId string) bool {
 // up any partial downloads.
 func (p *PeerSession) protocolError(err error) {
 	slog.Warn("closing connection", "peer", p.peer.Name, "err", err)
-	if p.onError != nil {
-		p.onError(err)
-	}
+	p.events.Error(p, err)
 	if p.conn != nil {
 		_ = p.conn.Close()
 	}
@@ -832,9 +752,11 @@ func (p *PeerSession) forgetPermission(transferId string) {
 }
 
 func (p *PeerSession) reportTransferError(transferId string, rootEntry *pb.RootEntry, err error) {
-	if p.onTransferError != nil {
-		p.onTransferError(p.peer.ID, transferId, rootEntry.GetId(), rootEntry.GetName(), err)
-	}
+	p.events.SendFailed(p, itemOf(transferId, rootEntry), err)
+}
+
+func itemOf(transferId string, root *pb.RootEntry) Item {
+	return Item{TransferID: transferId, ID: root.GetId(), Name: root.GetName()}
 }
 
 // getRootEntriesFromFilePaths builds the offer for paths and returns, per

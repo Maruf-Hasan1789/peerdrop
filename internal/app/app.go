@@ -31,6 +31,9 @@ type App struct {
 	// sessions holds the outgoing session for each peer ID.
 	sessions   map[string]*session.PeerSession
 	sessionsMu sync.Mutex
+
+	// emitEvent replaces the Wails event call in tests.
+	emitEvent func(name string, data any)
 }
 
 type pendingPermission struct {
@@ -64,130 +67,10 @@ func (a *App) Startup(ctx context.Context, settings *Settings) {
 	}
 }
 
-func (a *App) bindSession(p *session.PeerSession) {
-	p.OnFileReceived(func(peerId string, rootId string, rootName string) {
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "file-received", map[string]interface{}{
-				"id":       rootId,
-				"fileName": rootName,
-				"peer":     p.GetPeerInfo().UserName,
-			})
-		}
-	})
-
-	p.OnDisconnected(func(peer discovery.Peer) {
-		a.removeSession(peer.ID, p)
-		slog.Info("peer disconnected", "peer", peer.Name)
-		if a.ctx != nil {
-			a.discovery.RemovePeerById(peer.ID)
-
-			runtime.EventsEmit(a.ctx, "peer-disconnected", map[string]interface{}{
-				"user_name": peer.UserName,
-				"id":        peer.ID,
-				"port":      peer.Port,
-			})
-
-			// Close, not Stop: this callback runs on the session's read loop,
-			// and Stop would wait for that loop to finish.
-			err := p.Close()
-
-			if err != nil {
-				slog.Warn("cannot close session", "peer", peer.Name, "err", err)
-				return
-			}
-		}
-
-		a.removeSession(peer.ID, p)
-	})
-
-	p.OnTransferStart(func(peerId string, transferId string, rootId string, rootName string) {
-		//need to update the transferred bytes and totalbytes in future
-		a.transferRegistry.AddTransferredFile(peerId, transferId, rootId, rootName, transfer.InProgress, 0, 0, transfer.Outgoing)
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "transfer-start", map[string]string{
-				"id":         rootId,
-				"peerId":     peerId,
-				"fileName":   rootName,
-				"transferId": transferId + rootId,
-			})
-		}
-	})
-
-	p.OnTransferCompletion(func(peerId string, transferId string, rootId string, rootName string) {
-
-		a.transferRegistry.RemoveFileRegistryUponCompletion(peerId, rootId)
-		slog.Info("sent", "name", rootName, "peerId", peerId)
-
-		err := addNewTransferFileHistory(p.GetPeerInfo().UserName, rootName, "SENT", "COMPLETED", transferId)
-
-		if err != nil {
-			slog.Error("cannot save transfer history", "err", err)
-		}
-
-		runtime.EventsEmit(a.ctx, "transfer-complete", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferProgress(func(peerId string, transferId string, rootId string, rootName string, progress float64) {
-		runtime.EventsEmit(a.ctx, "transfer-progress", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"progress":   fmt.Sprintf("%.2f", progress),
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferError(func(peerId string, transferId string, rootId string, rootName string, err error) {
-		slog.Warn("sending failed", "name", rootName, "peerId", peerId, "err", err)
-		a.removeSession(peerId, p)
-
-		transferRegistry := a.transferRegistry.GetAllTransfersByPeerId(peerId)
-
-		for _, t := range transferRegistry {
-			if t.PeerId == peerId && (t.Status == transfer.InProgress || t.Status == transfer.Pending) &&
-				t.Direction == transfer.Outgoing {
-				err := addNewTransferFileHistory(p.GetPeerInfo().UserName, t.RootName, "SENT", "FAILED", t.RootID)
-				if err != nil {
-					slog.Error("cannot save transfer history", "err", err)
-				}
-
-			}
-		}
-
-		runtime.EventsEmit(a.ctx, "transfer-failed", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferPermissionDenied(func(peerId string, transferId string, rootEntries []*pb.RootEntry) {
-		rootNames := make([]string, 0)
-
-		for _, entry := range rootEntries {
-			rootNames = append(rootNames, entry.GetName())
-		}
-		slog.Info("receiver declined transfer", "peerId", peerId, "transferId", transferId)
-
-		runtime.EventsEmit(a.ctx, "transfer-permission-denied", map[string]interface{}{
-			"peerId":     peerId,
-			"transferId": transferId,
-			"files":      rootNames,
-		})
-	})
-}
-
 func (a *App) RegisterSession(peerSession *session.PeerSession) {
 	a.sessionsMu.Lock()
 	a.sessions[peerSession.GetPeerInfo().ID] = peerSession
 	a.sessionsMu.Unlock()
-	a.bindSession(peerSession)
 }
 
 func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
@@ -221,13 +104,13 @@ func (a *App) OnPeerAdded(peer discovery.Peer) {
 	// 🔥 Notify frontend immediately
 	if a.ctx != nil {
 		slog.Debug("peer found", "peer", peer.Name)
-		runtime.EventsEmit(a.ctx, "peer-connected", discovery.ToPeerDTO(peer))
+		a.emit("peer-connected", discovery.ToPeerDTO(peer))
 	}
 }
 
 func (a *App) OnPeerRemoved(peer discovery.Peer) {
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "peer-disconnected", discovery.ToPeerDTO(peer))
+		a.emit("peer-disconnected", discovery.ToPeerDTO(peer))
 	}
 }
 
@@ -254,7 +137,7 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 		}
 		config := transport2.DefaultConfig()
 
-		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config)
+		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config, outgoingEvents{app: a})
 
 		selectedPeerSession.Start(a.currentSettings().DownloadPath)
 		a.RegisterSession(selectedPeerSession)

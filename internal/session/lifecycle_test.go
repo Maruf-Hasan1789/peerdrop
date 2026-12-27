@@ -14,14 +14,25 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// pipeSessions returns a started session and the raw other end of its
+// testEvents calls the function fields that are set.
+type testEvents struct {
+	NopEvents
+	disconnected func(*PeerSession)
+}
+
+func (e *testEvents) Disconnected(s *PeerSession) {
+	if e.disconnected != nil {
+		e.disconnected(s)
+	}
+}
+
+// pipeSession returns a started session and the raw other end of its
 // connection.
-func pipeSession(t *testing.T) (*PeerSession, net.Conn) {
+func pipeSession(t *testing.T, events *testEvents) (*PeerSession, net.Conn) {
 	t.Helper()
 	a, b := net.Pipe()
 	t.Cleanup(func() { a.Close(); b.Close() })
-	p := NewPeerSession(context.Background(), tcp.NewTCPConnection(a, discovery.Peer{ID: "peer", Name: "peer"}, 0), testConfig())
-	p.emit = func(context.Context, string, ...interface{}) {}
+	p := NewPeerSession(context.Background(), tcp.NewTCPConnection(a, discovery.Peer{ID: "peer", Name: "peer"}, 0), testConfig(), events)
 	return p, b
 }
 
@@ -35,12 +46,11 @@ func waitDone(t *testing.T, p *PeerSession, what string) {
 }
 
 func TestCloseFromDisconnectCallbackDoesNotHang(t *testing.T) {
-	p, other := pipeSession(t)
 	called := make(chan struct{})
-	p.OnDisconnected(func(discovery.Peer) {
-		_ = p.Close() // what the app's disconnect handlers do
+	p, other := pipeSession(t, &testEvents{disconnected: func(s *PeerSession) {
+		_ = s.Close() // what the app's disconnect handlers do
 		close(called)
-	})
+	}})
 	p.Start(t.TempDir())
 
 	other.Close() // the peer goes away
@@ -58,9 +68,8 @@ func TestCloseFromDisconnectCallbackDoesNotHang(t *testing.T) {
 }
 
 func TestStopIsSafeTwiceAndDoesNotReportDisconnect(t *testing.T) {
-	p, _ := pipeSession(t)
 	disconnected := false
-	p.OnDisconnected(func(discovery.Peer) { disconnected = true })
+	p, _ := pipeSession(t, &testEvents{disconnected: func(*PeerSession) { disconnected = true }})
 	p.Start(t.TempDir())
 
 	_ = p.Stop()
@@ -72,7 +81,7 @@ func TestStopIsSafeTwiceAndDoesNotReportDisconnect(t *testing.T) {
 }
 
 func TestPermissionReplyForUnknownTransferDoesNotBlock(t *testing.T) {
-	p, _ := pipeSession(t)
+	p, _ := pipeSession(t, &testEvents{})
 	reply := &pb.Message{Id: "nobody-waiting", Payload: &pb.Message_Control{Control: &pb.Control{
 		Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
 	}}}
@@ -95,12 +104,11 @@ func TestPermissionReplyForUnknownTransferDoesNotBlock(t *testing.T) {
 }
 
 func TestPanicInHandlerEndsOnlyThatSession(t *testing.T) {
-	p, other := pipeSession(t)
+	disconnected := make(chan struct{})
+	p, other := pipeSession(t, &testEvents{disconnected: func(*PeerSession) { close(disconnected) }})
 	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = func(*pb.Message, []byte, string) {
 		panic("boom")
 	}
-	disconnected := make(chan struct{})
-	p.OnDisconnected(func(discovery.Peer) { close(disconnected) })
 	p.Start(t.TempDir())
 
 	header, _ := proto.Marshal(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_CONTROL})
@@ -115,7 +123,7 @@ func TestPanicInHandlerEndsOnlyThatSession(t *testing.T) {
 }
 
 func TestSendToPeerReturnsWhenSessionCloses(t *testing.T) {
-	p, other := pipeSession(t)
+	p, other := pipeSession(t, &testEvents{})
 	p.Start(t.TempDir())
 
 	// Drain whatever the sender writes, but never answer.
