@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -163,4 +164,23 @@ func TestSendToPeerReturnsWhenSessionCloses(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("SendToPeer kept waiting after the session closed")
 	}
+}
+
+// Older versions never answer if their user does not.
+func TestUnansweredOfferTimesOutAndSessionStaysOpen(t *testing.T) {
+	src := writeFiles(t, map[string][]byte{"a.txt": []byte("hello")})
+	sender, receiver := connectPeers(t, nil)
+	sender.sender.answerTimeout = 50 * time.Millisecond
+	receiver.silent = true
+	start(sender, receiver)
+	if err := sender.SendToPeer("t1", []string{filepath.Join(src, "a.txt")}); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("err = %v, want ErrNoAnswer", err)
+	}
+
+	receiver.mu.Lock()
+	receiver.silent = false
+	receiver.mu.Unlock()
+	sender.sender.answerTimeout = answerTimeout
+	send(t, sender, "t2", src, "a.txt")
+	receiver.waitFor("received a.txt")
 }

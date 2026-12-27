@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
@@ -26,6 +28,7 @@ type App struct {
 	transferRegistry   *transfer.Registry
 	history            history
 	pendingPermissions map[string]pendingPermission
+	requestTimeout     time.Duration
 	mu                 sync.Mutex
 
 	// sessions holds the outgoing session for each peer ID.
@@ -35,6 +38,9 @@ type App struct {
 	// emitEvent replaces the Wails event call in tests.
 	emitEvent func(name string, data any)
 }
+
+// requestTimeout is how long the user has to answer a file request.
+const requestTimeout = 2 * time.Minute
 
 // pendingPermission is a file request the user has not answered.
 type pendingPermission struct {
@@ -52,6 +58,7 @@ func NewApp(d *discovery.Discovery, registry *transfer.Registry) *App {
 		discovery:          d,
 		transferRegistry:   registry,
 		pendingPermissions: make(map[string]pendingPermission),
+		requestTimeout:     requestTimeout,
 		sessions:           make(map[string]*session.PeerSession),
 	}
 }
@@ -157,6 +164,11 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 
 	peerId := peerSession.GetPeerInfo().ID
 	err := peerSession.SendToPeer(transferId, filePaths)
+	if errors.Is(err, session.ErrNoAnswer) {
+		slog.Info("no answer to the offer", "peerId", peerId, "transferId", transferId)
+		a.emit("transfer-unanswered", map[string]string{"peerId": peerId, "transferId": transferId})
+		return nil
+	}
 
 	if err != nil {
 		_ = peerSession.Stop()
@@ -302,15 +314,47 @@ func (a *App) PickDownloadFolder() (string, error) {
 // ReceiveFilePermission answers a file request. Files says which items are
 // accepted when only some are; anything left out is declined.
 func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp FileReceivePermissionResponse) {
-	a.mu.Lock()
-	request, ok := a.pendingPermissions[transferId]
-	delete(a.pendingPermissions, transferId)
-	a.mu.Unlock()
+	request, ok := a.takeRequest(transferId)
 	if !ok {
 		slog.Warn("no pending request for this answer", "transferId", transferId)
 		return
 	}
+	a.answerRequest(transferId, request, permResp)
+}
 
+// takeRequest removes an unanswered request, so it is answered only once.
+func (a *App) takeRequest(transferId string) (pendingPermission, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	request, ok := a.pendingPermissions[transferId]
+	delete(a.pendingPermissions, transferId)
+	return request, ok
+}
+
+// expireRequest declines a request the user did not answer in time.
+func (a *App) expireRequest(transferId string) {
+	request, ok := a.takeRequest(transferId)
+	if !ok {
+		return
+	}
+	slog.Info("request expired", "transferId", transferId)
+	a.requestGone(transferId, request, "expired")
+	a.answerRequest(transferId, request, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_NONE,
+	})
+}
+
+// requestGone closes the request in the frontend. reason is "expired" or
+// "disconnected".
+func (a *App) requestGone(transferId string, request pendingPermission, reason string) {
+	a.emit("permission-expired", map[string]string{
+		"transfer_id": transferId,
+		"user_name":   request.session.GetPeerInfo().UserName,
+		"reason":      reason,
+	})
+}
+
+func (a *App) answerRequest(transferId string, request pendingPermission, permResp FileReceivePermissionResponse) {
 	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK, Mode: permResp.Mode}
 	peer := request.session.GetPeerInfo()
 	var accepted []string

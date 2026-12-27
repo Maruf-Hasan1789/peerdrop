@@ -22,10 +22,19 @@ const progressInterval = time.Second
 // ErrFileChanged is returned when a file got shorter after it was offered.
 var ErrFileChanged = errors.New("file changed while sending")
 
+// ErrNoAnswer is returned when nobody answered an offer in time.
+var ErrNoAnswer = errors.New("no answer from the device")
+
+// answerTimeout is how long to wait for the other user. It is a little
+// longer than receivers wait before declining, so that their answer arrives
+// first; it matters for older versions, which never give up.
+const answerTimeout = 135 * time.Second
+
 // sender offers files to the peer and sends the accepted ones.
 type sender struct {
-	session   *PeerSession
-	chunkSize int
+	session       *PeerSession
+	chunkSize     int
+	answerTimeout time.Duration
 
 	// answers holds, per offered transfer, where to deliver the peer's reply.
 	mu      sync.Mutex
@@ -33,7 +42,12 @@ type sender struct {
 }
 
 func newSender(s *PeerSession, chunkSize int) *sender {
-	return &sender{session: s, chunkSize: chunkSize, answers: make(map[string]chan *pb.Control)}
+	return &sender{
+		session:       s,
+		chunkSize:     chunkSize,
+		answerTimeout: answerTimeout,
+		answers:       make(map[string]chan *pb.Control),
+	}
 }
 
 // offer sends the file list and waits for the answer, then starts sending
@@ -62,11 +76,15 @@ func (snd *sender) offer(transferId string, paths []string) error {
 		return err
 	}
 
+	timeout := time.NewTimer(snd.answerTimeout)
+	defer timeout.Stop()
 	var control *pb.Control
 	select {
 	case control = <-answer:
 	case <-s.ctx.Done():
 		return s.ctx.Err()
+	case <-timeout.C:
+		return ErrNoAnswer
 	}
 
 	if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_NONE {

@@ -178,3 +178,43 @@ func TestDecliningTellsTheSender(t *testing.T) {
 	wantFields(t, "transfer-permission-denied", senderUI.wait(t, "transfer-permission-denied"),
 		map[string]string{"peerId": "receiver-id", "transferId": req.TransferId})
 }
+
+func TestUnansweredRequestIsDeclined(t *testing.T) {
+	useTempConfig(t)
+	sender, senderUI := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	receiver.requestTimeout = 50 * time.Millisecond
+	connectApps(t, sender, receiver)
+
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(src, []byte("hello"), 0644)
+	if err := sender.SendFileToPeer("receiver-id", []string{src}); err != nil {
+		t.Fatal(err)
+	}
+	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
+	wantFields(t, "permission-expired", receiverUI.wait(t, "permission-expired"), map[string]string{
+		"transfer_id": req.TransferId, "user_name": "sender name", "reason": "expired"})
+	senderUI.wait(t, "transfer-permission-denied")
+
+	// Answering too late does nothing.
+	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
+	})
+	if got := statuses(t, receiver); got["RECEIVED notes.txt DECLINED"] != 1 {
+		t.Errorf("history: %v", got)
+	}
+}
+
+func TestRequestClosesWhenTheSenderLeaves(t *testing.T) {
+	useTempConfig(t)
+	sender, _ := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	s := connectApps(t, sender, receiver)
+
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(src, []byte("hello"), 0644)
+	go func() { _ = sender.SendFileToPeer("receiver-id", []string{src}) }()
+	receiverUI.wait(t, "permission-request")
+	_ = s.Close()
+	wantFields(t, "permission-expired", receiverUI.wait(t, "permission-expired"), map[string]string{"reason": "disconnected"})
+}

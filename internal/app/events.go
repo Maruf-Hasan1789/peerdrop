@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/domain"
@@ -32,6 +33,25 @@ func (a *App) connectionLost(s *session.PeerSession) {
 	// wait for that loop to finish.
 	if err := s.Close(); err != nil {
 		slog.Warn("cannot close session", "peer", peer.Name, "err", err)
+	}
+}
+
+// dropRequests closes the unanswered requests of a session that ended.
+func (a *App) dropRequests(s *session.PeerSession) {
+	a.mu.Lock()
+	gone := make(map[string]pendingPermission)
+	for id, request := range a.pendingPermissions {
+		if request.session == s {
+			gone[id] = request
+			delete(a.pendingPermissions, id)
+		}
+	}
+	a.mu.Unlock()
+	for id, request := range gone {
+		for _, r := range request.roots {
+			a.transferRegistry.Remove(s.GetPeerInfo().ID, r.GetId())
+		}
+		a.requestGone(id, request, "disconnected")
 	}
 }
 
@@ -124,6 +144,7 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	a.mu.Unlock()
 
 	if a.currentSettings().IsPermissionRequiredToSendFiles {
+		time.AfterFunc(a.requestTimeout, func() { a.expireRequest(transferId) })
 		a.emit("permission-request", discovery.SenderInfo{
 			ID:         peer.ID,
 			TransferId: transferId,
@@ -176,6 +197,7 @@ func (e incomingEvents) Error(s *session.PeerSession, err error) {
 func (e incomingEvents) Disconnected(s *session.PeerSession) {
 	peer := s.GetPeerInfo()
 	slog.Info("peer disconnected", "peer", peer.Name)
+	e.app.dropRequests(s)
 	for _, t := range e.app.transferRegistry.GetAllTransfersByPeerId(peer.ID) {
 		if (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Incoming {
 			slog.Warn("receiving failed", "name", t.RootName, "peerId", peer.ID)
