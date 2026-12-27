@@ -22,7 +22,8 @@ import (
 type App struct {
 	ctx                context.Context
 	discovery          *discovery.Discovery
-	settings           *Settings
+	settings           *Settings // guarded by settingsMu
+	settingsMu         sync.Mutex
 	permissionManager  *PermissionManager
 	transferRegistry   *transfer.Registry
 	pendingPermissions map[string]pendingPermission
@@ -55,7 +56,9 @@ func NewApp(d *discovery.Discovery, registry *transfer.Registry, selfPeer *disco
 
 func (a *App) Startup(ctx context.Context, settings *Settings) {
 	a.ctx = ctx
+	a.settingsMu.Lock()
 	a.settings = settings
+	a.settingsMu.Unlock()
 	//a.permissionManager = permissionManager
 	_, err := loadOrCreateTransferHistory()
 
@@ -277,7 +280,7 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config)
 
-		selectedPeerSession.Start(a.settings.DownloadPath)
+		selectedPeerSession.Start(a.currentSettings().DownloadPath)
 		log.Printf("Here before registering session\n")
 		a.RegisterSession(selectedPeerSession)
 	}
@@ -365,35 +368,65 @@ func (a *App) GetSettings() (*Settings, error) {
 	return settings, nil
 }
 
-func (a *App) SaveSettings(updatedSettings *Settings) error {
-	log.Printf("Saving settings file %v\n", updatedSettings.IsPermissionRequiredToSendFiles)
+// updateSettings applies change to the saved settings, writes them, and makes
+// them current for the running app, so a change takes effect without a
+// restart.
+func (a *App) updateSettings(change func(*Settings)) error {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+
 	settings, err := a.GetSettings()
 	if err != nil {
 		return err
 	}
+	change(settings)
 
-	settings.DownloadPath = updatedSettings.DownloadPath
-	settings.UserName = updatedSettings.UserName
-	settings.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
-
-	data, err := json.MarshalIndent(updatedSettings, "", "  ")
+	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
 	settingsFilePath, err := getSettingsFilePath()
-
 	if err != nil {
 		return err
 	}
-
-	err = os.WriteFile(*settingsFilePath, data, 0600)
-
-	if err != nil {
+	if err := os.WriteFile(*settingsFilePath, data, 0600); err != nil {
 		log.Printf("Error while writing settings file %v\n", err)
 		return err
 	}
 
+	a.settings = settings
 	return nil
+}
+
+// currentSettings returns a copy of the settings in effect.
+func (a *App) currentSettings() Settings {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return *a.settings
+}
+
+func (a *App) SaveSettings(updatedSettings *Settings) error {
+	return a.updateSettings(func(s *Settings) {
+		if s.IsPermissionRequiredToSendFiles != updatedSettings.IsPermissionRequiredToSendFiles {
+			// Changing it in Settings is a deliberate choice: no notice needed.
+			s.ReceiveNoticeAnswered = true
+		}
+		s.DownloadPath = updatedSettings.DownloadPath
+		s.UserName = updatedSettings.UserName
+		s.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
+	})
+}
+
+// AnswerReceiveNotice records the user's answer to the one-time notice about
+// receiving without being asked, turning "Ask before receiving" on if they
+// chose to.
+func (a *App) AnswerReceiveNotice(askBeforeReceiving bool) error {
+	return a.updateSettings(func(s *Settings) {
+		s.ReceiveNoticeAnswered = true
+		if askBeforeReceiving {
+			s.IsPermissionRequiredToSendFiles = true
+		}
+	})
 }
 
 func (a *App) PickDownloadFolder() (string, error) {
@@ -420,7 +453,7 @@ func (a *App) GetTransferHistories() []transferHistory {
 
 func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp FileReceivePermissionResponse) {
 
-	log.Printf("Receive File Permission %v %v %v \n", peerId, permResp, a.settings.DownloadPath)
+	log.Printf("Receive File Permission %v %v %v \n", peerId, permResp, a.currentSettings().DownloadPath)
 
 	filePermissionControl := &pb.Control{
 		Action:  pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,

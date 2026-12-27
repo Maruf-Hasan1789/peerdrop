@@ -123,7 +123,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 
 		a.mu.Unlock()
 
-		if a.settings.IsPermissionRequiredToSendFiles {
+		if a.currentSettings().IsPermissionRequiredToSendFiles {
 			log.Printf("Sender Info transfer ID %v", transferId)
 			runtime.EventsEmit(a.ctx, "permission-request", senderInfo)
 		} else {
@@ -143,7 +143,7 @@ func (a *App) HandleConnection(conn transport.Connection) {
 		}
 	})
 
-	peerSession.Start(a.settings.DownloadPath)
+	peerSession.Start(a.currentSettings().DownloadPath)
 
 	<-peerSession.Done()
 }
