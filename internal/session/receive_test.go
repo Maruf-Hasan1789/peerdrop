@@ -23,10 +23,12 @@ func (c *fakeConn) Receive() ([]byte, []byte, error) { select {} }
 func (c *fakeConn) Close() error                     { c.closed = true; return nil }
 func (c *fakeConn) PeerInfo() discovery.Peer         { return discovery.Peer{Name: "test"} }
 
-func newReceiveSession(t *testing.T) (*PeerSession, *fakeConn) {
+func newReceiveSession(t *testing.T, downloads string) (*PeerSession, *fakeConn) {
 	t.Helper()
 	conn := &fakeConn{}
-	return NewPeerSession(context.Background(), conn, testConfig(), NopEvents{}), conn
+	p := NewPeerSession(context.Background(), conn, testConfig(), NopEvents{})
+	p.receiver.downloadPath = downloads
+	return p, conn
 }
 
 func validOffer() *pb.Handshake {
@@ -50,7 +52,7 @@ func (o *offerFlag) FilesOffered(*PeerSession, string, []*pb.RootEntry, int64) {
 func offer(p *PeerSession, h *pb.Handshake) bool {
 	flag := &offerFlag{}
 	p.events = flag
-	p.handleHandshake(&pb.Message{Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}}, nil, "")
+	p.receiver.handleOffer(&pb.Message{Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}})
 	return flag.offered
 }
 
@@ -93,7 +95,8 @@ func TestValidateHandshakeRejectsBadOffers(t *testing.T) {
 }
 
 func TestBadHandshakeClosesConnectionWithoutOffer(t *testing.T) {
-	p, conn := newReceiveSession(t)
+	dl := t.TempDir()
+	p, conn := newReceiveSession(t, dl)
 	h := validOffer()
 	h.Roots[0].Name = ".."
 	if offer(p, h) {
@@ -106,12 +109,12 @@ func TestBadHandshakeClosesConnectionWithoutOffer(t *testing.T) {
 
 func TestChunksRefusedUntilAccepted(t *testing.T) {
 	dl := t.TempDir()
-	p, conn := newReceiveSession(t)
+	p, conn := newReceiveSession(t, dl)
 	if !offer(p, validOffer()) {
 		t.Fatal("valid offer not shown")
 	}
 
-	p.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk), dl)
+	p.receiver.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk))
 
 	if !conn.closed {
 		t.Error("chunk before acceptance did not close the connection")
@@ -123,11 +126,11 @@ func TestChunksRefusedUntilAccepted(t *testing.T) {
 
 func TestDeclinedRootIsNeverWritten(t *testing.T) {
 	dl := t.TempDir()
-	p, conn := newReceiveSession(t)
+	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
 	p.AllowRoots("t1", false, nil) // user unticked everything
 
-	p.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk), dl)
+	p.receiver.handleChunk(chunkMsg(0, 0, make([]byte, testChunk)), make([]byte, testChunk))
 
 	if !conn.closed {
 		t.Error("chunk for a declined root did not close the connection")
@@ -139,7 +142,7 @@ func TestDeclinedRootIsNeverWritten(t *testing.T) {
 
 func TestAcceptedFileIsWrittenCorrectly(t *testing.T) {
 	dl := t.TempDir()
-	p, conn := newReceiveSession(t)
+	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
 	p.AllowRoots("t1", true, nil)
 
@@ -155,7 +158,7 @@ func TestAcceptedFileIsWrittenCorrectly(t *testing.T) {
 	}{{2, 8192, 10_000}, {0, 0, 4096}, {1, 4096, 8192}, {1, 4096, 8192}}
 	for _, part := range parts {
 		chunk := data[part.from:part.to]
-		p.handleChunk(chunkMsg(part.i, int64(part.from), chunk), chunk, dl)
+		p.receiver.handleChunk(chunkMsg(part.i, int64(part.from), chunk), chunk)
 	}
 
 	if conn.closed {
@@ -204,12 +207,12 @@ func TestMalformedChunksCloseConnection(t *testing.T) {
 	for name, build := range cases {
 		t.Run(name, func(t *testing.T) {
 			dl := t.TempDir()
-			p, conn := newReceiveSession(t)
+			p, conn := newReceiveSession(t, dl)
 			offer(p, validOffer())
 			p.AllowRoots("t1", true, nil)
 
 			msg, payload := build()
-			p.handleChunk(msg, payload, dl)
+			p.receiver.handleChunk(msg, payload)
 
 			if !conn.closed {
 				t.Error("connection left open")
@@ -228,17 +231,17 @@ func testConfig() transport2.SessionConfig { return transport2.SessionConfig{Chu
 // to a later offer that reuses its root ID.
 func TestReusedRootIdIsRefused(t *testing.T) {
 	dl := t.TempDir()
-	p, conn := newReceiveSession(t)
+	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
 	p.AllowRoots("t1", true, nil)
 
 	second := validOffer()
 	second.Roots[0].Name = "sneaky.txt"
-	p.handleHandshake(&pb.Message{Id: "t2", Payload: &pb.Message_Handshake{Handshake: second}}, nil, "")
+	p.receiver.handleOffer(&pb.Message{Id: "t2", Payload: &pb.Message_Handshake{Handshake: second}})
 	data := make([]byte, testChunk)
 	msg := chunkMsg(0, 0, data)
 	msg.Id = "t2"
-	p.handleChunk(msg, data, dl)
+	p.receiver.handleChunk(msg, data)
 
 	if !conn.closed {
 		t.Error("an offer reusing a root ID did not close the connection")

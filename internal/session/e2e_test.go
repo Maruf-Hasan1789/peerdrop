@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func randomBytes(seed int64, size int) []byte {
@@ -204,5 +205,23 @@ func TestDisconnectMidTransferCleansUp(t *testing.T) {
 		if sender.count("sent "+name) > 0 || receiver.count("received "+name) > 0 {
 			t.Errorf("%s was reported as finished", name)
 		}
+	}
+}
+
+// Each file of a folder used to be able to report the whole folder as sent.
+func TestFolderIsReportedOnce(t *testing.T) {
+	src := writeFiles(t, map[string][]byte{"Mix/a.txt": randomBytes(1, 5_000), "Mix/x.txt": nil, "Mix/y.txt": nil})
+	sender, receiver := connectPeers(t, nil)
+	start(sender, receiver)
+
+	send(t, sender, "t1", src, "Mix")
+	receiver.waitFor("received Mix")
+	sender.waitFor("sent Mix")
+	send(t, sender, "t2", src, "Mix") // by the time this arrives, the first has settled
+	receiver.waitFor("receiving Mix")
+
+	time.Sleep(100 * time.Millisecond)
+	if n := sender.count("sent Mix"); n != 2 {
+		t.Errorf("2 sends were reported as sent %d times", n)
 	}
 }

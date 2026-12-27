@@ -18,11 +18,18 @@ import (
 type testEvents struct {
 	NopEvents
 	disconnected func(*PeerSession)
+	offered      func()
 }
 
 func (e *testEvents) Disconnected(s *PeerSession) {
 	if e.disconnected != nil {
 		e.disconnected(s)
+	}
+}
+
+func (e *testEvents) FilesOffered(*PeerSession, string, []*pb.RootEntry, int64) {
+	if e.offered != nil {
+		e.offered()
 	}
 }
 
@@ -88,12 +95,12 @@ func TestPermissionReplyForUnknownTransferDoesNotBlock(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		p.handleControl(reply, nil, "")
+		p.sender.handleControl(reply)
 		// A duplicate reply for a real transfer must not block either.
-		p.waitForPermission("t1")
+		p.sender.expectAnswer("t1")
 		reply.Id = "t1"
-		p.handleControl(reply, nil, "")
-		p.handleControl(reply, nil, "")
+		p.sender.handleControl(reply)
+		p.sender.handleControl(reply)
 		close(done)
 	}()
 	select {
@@ -105,13 +112,16 @@ func TestPermissionReplyForUnknownTransferDoesNotBlock(t *testing.T) {
 
 func TestPanicInHandlerEndsOnlyThatSession(t *testing.T) {
 	disconnected := make(chan struct{})
-	p, other := pipeSession(t, &testEvents{disconnected: func(*PeerSession) { close(disconnected) }})
-	p.handlers[pb.MessageType_MESSAGE_TYPE_CONTROL] = func(*pb.Message, []byte, string) {
-		panic("boom")
-	}
+	p, other := pipeSession(t, &testEvents{
+		disconnected: func(*PeerSession) { close(disconnected) },
+		offered:      func() { panic("boom") },
+	})
 	p.Start(t.TempDir())
 
-	header, _ := proto.Marshal(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_CONTROL})
+	header, _ := proto.Marshal(&pb.Message{
+		Type: pb.MessageType_MESSAGE_TYPE_HANDSHAKE, Id: "t1",
+		Payload: &pb.Message_Handshake{Handshake: validOffer()},
+	})
 	go func() { _ = tcp.NewTCPConnection(other, discovery.Peer{}, 1).Send(header, nil) }()
 
 	select {
