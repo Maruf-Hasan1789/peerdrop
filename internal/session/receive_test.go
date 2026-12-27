@@ -217,3 +217,27 @@ func TestMalformedChunksCloseConnection(t *testing.T) {
 }
 
 func testConfig() transport2.SessionConfig { return transport2.SessionConfig{ChunkSize: testChunk} }
+
+// IDs are chosen by the sender, so accepting one offer must not carry over
+// to a later offer that reuses its root ID.
+func TestReusedRootIdIsRefused(t *testing.T) {
+	dl := t.TempDir()
+	p, conn := newReceiveSession(t)
+	offer(p, validOffer())
+	p.AllowRoots("t1", true, nil)
+
+	second := validOffer()
+	second.Roots[0].Name = "sneaky.txt"
+	p.handleHandshake(&pb.Message{Id: "t2", Payload: &pb.Message_Handshake{Handshake: second}}, nil, "")
+	data := make([]byte, testChunk)
+	msg := chunkMsg(0, 0, data)
+	msg.Id = "t2"
+	p.handleChunk(msg, data, dl)
+
+	if !conn.closed {
+		t.Error("an offer reusing a root ID did not close the connection")
+	}
+	if entries, _ := os.ReadDir(dl); len(entries) != 0 {
+		t.Errorf("wrote %q, which the user never accepted", entries[0].Name())
+	}
+}

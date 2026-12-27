@@ -732,6 +732,13 @@ func (p *PeerSession) handleHandshake(msg *pb.Message, payload []byte, path stri
 		return
 	}
 	roots := handshake.GetRoots()
+	for _, r := range roots {
+		if _, known := p.rootEntries[r.GetId()]; known {
+			// Acceptance is per root ID; reusing one would skip the user.
+			p.protocolError(protocolErrorf("offer reuses root id %q", r.GetId()))
+			return
+		}
+	}
 	chunkSize := int64(handshake.GetChunkSize())
 
 	rootIDs := make([]string, 0, len(roots))
