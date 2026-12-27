@@ -80,6 +80,7 @@ func (listener *Listener) Serve(ctx context.Context, self func() discovery.Peer,
 // acceptHandshake runs the inbound hello exchange on raw. On failure the
 // connection is closed and the hello error is returned.
 func acceptHandshake(ctx context.Context, raw net.Conn, selfPeer *discovery.Peer) (Connection, error) {
+	setKeepAlive(raw)
 	tcpConnection := &tcpConnection{
 		conn: raw,
 		role: inbound,

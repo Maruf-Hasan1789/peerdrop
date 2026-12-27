@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"testing"
+	"time"
 )
 
 // readConn is a net.Conn that serves fixed bytes and records writes.
@@ -13,8 +14,9 @@ type readConn struct {
 	out bytes.Buffer
 }
 
-func (c *readConn) Read(b []byte) (int, error)  { return c.in.Read(b) }
-func (c *readConn) Write(b []byte) (int, error) { return c.out.Write(b) }
+func (c *readConn) Read(b []byte) (int, error)       { return c.in.Read(b) }
+func (c *readConn) Write(b []byte) (int, error)      { return c.out.Write(b) }
+func (c *readConn) SetWriteDeadline(time.Time) error { return nil }
 
 // FuzzReceive feeds raw bytes to the frame reader. It must never panic, and
 // whatever it accepts must be exactly what Send would have written.

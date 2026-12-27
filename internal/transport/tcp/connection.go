@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 )
@@ -29,6 +30,11 @@ var (
 	ErrMalformedFrame = errors.New("malformed frame")
 )
 
+// writeTimeout is how long one frame may take to send. Keepalive does not
+// notice a dead peer while data is waiting to be delivered to it. A chunk is
+// half a megabyte, so only a stalled connection gets here.
+const writeTimeout = 60 * time.Second
+
 type connRole int
 
 const (
@@ -48,6 +54,8 @@ type tcpConnection struct {
 	peer discovery.Peer
 	mu   sync.Mutex
 	role connRole
+
+	writeTimeout time.Duration // 0 means the default
 }
 
 func NewTCPConnection(conn net.Conn, peer discovery.Peer, role connRole) Connection {
@@ -76,9 +84,18 @@ func (conn *tcpConnection) Send(header []byte, payload []byte) error {
 		payload,
 	}
 
-	_, err := buffers.WriteTo(conn.conn)
-
-	return err
+	timeout := conn.writeTimeout
+	if timeout == 0 {
+		timeout = writeTimeout
+	}
+	_ = conn.conn.SetWriteDeadline(time.Now().Add(timeout))
+	if _, err := buffers.WriteTo(conn.conn); err != nil {
+		// Part of the frame may be out, so nothing after it would make
+		// sense. Closing also ends the read loop.
+		_ = conn.conn.Close()
+		return err
+	}
+	return nil
 }
 
 func (conn *tcpConnection) Receive() ([]byte, []byte, error) {
