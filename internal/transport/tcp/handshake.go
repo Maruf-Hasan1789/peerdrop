@@ -47,10 +47,11 @@ func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) e
 	log.Printf("Remote Hello %v", remoteHello)
 
 	remotePeer := discovery.Peer{
-		ID:      remoteHello.GetId(),
-		Name:    remoteHello.GetName(),
-		Port:    int(remoteHello.GetPort()),
-		Version: remoteHello.GetVersion(),
+		ID:       remoteHello.GetId(),
+		Name:     remoteHello.GetName(),
+		Port:     int(remoteHello.GetPort()),
+		Version:  remoteHello.GetVersion(),
+		UserName: remoteHello.GetUserName(),
 	}
 
 	conn.peer = remotePeer
