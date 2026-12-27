@@ -250,3 +250,33 @@ func TestReusedRootIdIsRefused(t *testing.T) {
 		t.Errorf("wrote %q, which the user never accepted", entries[0].Name())
 	}
 }
+
+// The user answers per transfer ID, so a second offer must not slip in under
+// one that is still open, or was already answered.
+func TestReusedTransferIdIsRefused(t *testing.T) {
+	for _, answered := range []bool{false, true} {
+		dl := t.TempDir()
+		p, conn := newReceiveSession(t, dl)
+		offer(p, validOffer())
+		if answered {
+			p.AllowRoots("t1", true, nil)
+		}
+		second := validOffer()
+		second.Roots[0].Id = "root-2"
+		if offer(p, second) {
+			t.Errorf("answered=%v: the second offer was shown", answered)
+		}
+		p.AllowRoots("t1", true, nil)
+
+		data := make([]byte, testChunk)
+		msg := chunkMsg(0, 0, data)
+		msg.GetChunk().RootId = "root-2"
+		p.receiver.handleChunk(msg, data)
+		if !conn.closed {
+			t.Errorf("answered=%v: connection left open", answered)
+		}
+		if entries, _ := os.ReadDir(dl); len(entries) != 0 {
+			t.Errorf("answered=%v: wrote a file the user never saw", answered)
+		}
+	}
+}

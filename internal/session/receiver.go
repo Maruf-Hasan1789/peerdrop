@@ -27,7 +27,7 @@ type receiver struct {
 
 	mu     sync.Mutex
 	roots  map[string]*incomingRoot // by root ID
-	offers map[string][]string      // unanswered transfer ID -> root IDs
+	offers map[string][]string      // transfer ID -> root IDs, nil once answered
 }
 
 // incomingRoot is an offered file or folder.
@@ -85,9 +85,13 @@ func (rcv *receiver) register(transferId string, offer *pb.Handshake) error {
 	rcv.mu.Lock()
 	defer rcv.mu.Unlock()
 
+	// The user answers per transfer ID and acceptance is per root ID. The
+	// sender picks both, so reusing either would skip the user.
+	if _, known := rcv.offers[transferId]; known {
+		return protocolErrorf("offer reuses transfer id %q", transferId)
+	}
 	for _, r := range offer.GetRoots() {
 		if _, known := rcv.roots[r.GetId()]; known {
-			// Acceptance is per root ID; reusing one would skip the user.
 			return protocolErrorf("offer reuses root id %q", r.GetId())
 		}
 	}
@@ -126,7 +130,9 @@ func (rcv *receiver) allow(transferId string, all bool, rootIds []string) {
 			root.allowed = true
 		}
 	}
-	delete(rcv.offers, transferId)
+	if _, known := rcv.offers[transferId]; known {
+		rcv.offers[transferId] = nil
+	}
 }
 
 // find returns the root and file a chunk belongs to, if it was offered in
