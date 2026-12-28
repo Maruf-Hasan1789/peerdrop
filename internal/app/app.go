@@ -123,6 +123,37 @@ func (a *App) OnPeerRemoved(peer discovery.Peer) {
 	}
 }
 
+// userError is a message written for the user, shown as it is.
+type userError string
+
+func (e userError) Error() string { return string(e) }
+
+func userErrorf(format string, args ...any) error {
+	return userError(fmt.Sprintf(format, args...))
+}
+
+func displayName(p discovery.Peer) string {
+	if p.UserName != "" {
+		return p.UserName
+	}
+	return "the device"
+}
+
+// updateNeeded explains which device has to be updated.
+func updateNeeded(peer discovery.Peer, selfVersion string) error {
+	if peer.OlderThan(selfVersion) {
+		return userErrorf("%s has an older version of PeerDrop. Update it there, then try again.", displayName(peer))
+	}
+	return userErrorf("%s has a newer version of PeerDrop. Update PeerDrop on this device, then try again.", displayName(peer))
+}
+
+// OnIncompatiblePeer tells the user that someone could not connect to send
+// files because the versions differ.
+func (a *App) OnIncompatiblePeer(e *transport.IncompatibleError) {
+	a.emit("peer-incompatible", map[string]string{"message": updateNeeded(e.Peer, e.SelfVersion).Error()})
+}
+
+// SendFileToPeer offers files to a peer. Errors are written for the user.
 func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 	slog.Debug("send requested", "peerId", peerId, "items", len(filePaths))
 
@@ -131,19 +162,26 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 		peerInfo, known := a.discovery.GetPeerById(peerId)
 		if !known {
-			return fmt.Errorf("peer %v not found", peerId)
+			return userErrorf("This device is no longer on the network.")
 		}
 
 		slog.Debug("connecting", "peer", peerInfo.Name)
 
-		dialer := &transport.Dialer{}
 		self := a.discovery.Self()
+		if peerInfo.Version != self.Version {
+			return updateNeeded(peerInfo, self.Version)
+		}
+		dialer := &transport.Dialer{}
 
 		conn, err := dialer.Dial(a.ctx, peerInfo, &self)
 
 		if err != nil {
 			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
-			return fmt.Errorf("peer %v dial error: %w", peerId, err)
+			var incompatible *transport.IncompatibleError
+			if errors.As(err, &incompatible) {
+				return updateNeeded(incompatible.Peer, incompatible.SelfVersion)
+			}
+			return userErrorf("Couldn't reach %s. Check that both devices are on the same network.", displayName(peerInfo))
 		}
 		config := transport2.DefaultConfig()
 
@@ -175,7 +213,7 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 		a.removeSession(peerId, peerSession)
 
 		slog.Warn("cannot offer files", "peerId", peerId, "err", err)
-		return err
+		return userErrorf("The connection to %s was lost before the transfer started.", displayName(peerSession.GetPeerInfo()))
 	}
 
 	return nil

@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/utils"
 	"github.com/grandcat/zeroconf"
 )
+
+// ProtocolVersion is announced and exchanged when connecting. Devices only
+// exchange files if it is the same on both.
+const ProtocolVersion = "1"
 
 type Peer struct {
 	ID        string
@@ -28,6 +33,8 @@ type PeerDTO struct {
 	Port      int      `json:"port"`
 	Version   string   `json:"version"`
 	UserName  string   `json:"user_name"`
+	// Compatible is false if one of the devices must be updated first.
+	Compatible bool `json:"compatible"`
 }
 
 func ToPeerDTO(p Peer) PeerDTO {
@@ -37,12 +44,13 @@ func ToPeerDTO(p Peer) PeerDTO {
 	}
 
 	return PeerDTO{
-		ID:        p.ID,
-		Name:      p.Name,
-		Addresses: addrs,
-		Port:      p.Port,
-		Version:   p.Version,
-		UserName:  p.UserName,
+		ID:         p.ID,
+		Name:       p.Name,
+		Addresses:  addrs,
+		Port:       p.Port,
+		Version:    p.Version,
+		UserName:   p.UserName,
+		Compatible: p.Version == ProtocolVersion,
 	}
 }
 
@@ -58,6 +66,13 @@ func (p Peer) sameAs(q Peer) bool {
 		}
 	}
 	return true
+}
+
+// OlderThan reports whether p uses an older protocol than version.
+func (p Peer) OlderThan(version string) bool {
+	a, errA := strconv.Atoi(p.Version)
+	b, errB := strconv.Atoi(version)
+	return errA != nil || errB == nil && a < b
 }
 
 func NewPeerFromEntry(e *zeroconf.ServiceEntry) Peer {
@@ -110,6 +125,6 @@ func GetSelfPeer(port int) Peer {
 		Name:      instanceName,
 		Addresses: utils.GetLocalIps(),
 		Port:      port,
-		Version:   "1",
+		Version:   ProtocolVersion,
 	}
 }

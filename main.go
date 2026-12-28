@@ -59,6 +59,7 @@ func main() {
 	wailsApp := app.NewApp(d, transfer.NewRegistry())
 	d.AddObserver(wailsApp)
 	d.InUse = wailsApp.HasSession
+	listener.OnIncompatible = wailsApp.OnIncompatiblePeer
 
 	discoveryCtx, stopDiscovery := context.WithCancel(context.Background())
 	discoveryDone := make(chan struct{})
