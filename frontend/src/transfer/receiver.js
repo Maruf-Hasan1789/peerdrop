@@ -1,7 +1,7 @@
 import { EventsOn, WindowShow, WindowUnminimise } from "../../wailsjs/runtime";
 import { escapeHtml, fileTypeOf, formatBytes, hueOf, initialsOf, showToast } from "../utils/utils";
 import { closeModal, openModal } from "../core/modal";
-import { createTransferRow, markRowDone, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
+import { createTransferRow, endRow, markRowDone, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
 import { ReceiveFilePermission } from "../../wailsjs/go/app/App";
 const receivingTransfers = new Map();
 
@@ -83,7 +83,7 @@ function showPermissionPopup(sender) {
                 </span>
                 <span class="pm-file-text">
                     <span class="pm-file-name" title="${escapeHtml(file.file_name)}">${escapeHtml(file.file_name)}</span>
-                    <span class="pm-file-size">${formatBytes(file.file_size)}</span>
+                    <span class="pm-file-size">${formatBytes(file.file_size)}${file.received > 0 ? ` · ${formatBytes(file.received)} already here` : ""}</span>
                 </span>
             </label>`;
         fileList.appendChild(li);
@@ -180,8 +180,8 @@ EventsOn("file-received", (payload) => {
 
 EventsOn("receiving-failed", (payload) => {
     const transfer = takeReceiving(payload.id);
-    if (transfer) markRowFailed(transfer.el, payload.reason);
-    showToast(`Couldn't receive "${payload.file}"`, payload.reason, "error");
+    if (transfer) endRow(transfer.el, payload);
+    if (!payload.cancelled) showToast(`Couldn't receive "${payload.file}"`, payload.reason, "error");
 });
 
 // --- UI creators & helpers ---
@@ -189,7 +189,7 @@ EventsOn("receiving-failed", (payload) => {
 function createReceiveCard(key, fileName) {
     if (receivingTransfers.has(key)) return;
 
-    const card = createTransferRow(fileName, "receive");
+    const card = createTransferRow(key, fileName, "receive");
     card.dataset.key = key;
 
     receivingTransfers.set(key, {

@@ -61,7 +61,7 @@ Hello ────────────────────────�
       ◄─────────────────────────────────────────── Hello
 Handshake { roots, total_size, chunk_size } ─────►
                                                    the user decides
-      ◄──────────────────────────── Control { mode, files }
+      ◄──────────────────── Control { mode, files, resume }
 Chunk { root, file, offset } + bytes ────────────►  written to a temporary file
 Chunk { root, file, offset } + bytes ────────────►
 FileDone { root, file, sha256 } ─────────────────►  flushed and verified
@@ -98,7 +98,7 @@ The receiver sends exactly one for every accepted root. **Only `SAVED` means the
 item was delivered:** every file matched its hash, was flushed to disk, and the
 item has its real name.
 
-The sender only sends one to say that it cannot finish a root.
+The sender only sends one to say that it will not finish a root.
 
 | Status | Meaning |
 |---|---|
@@ -106,10 +106,28 @@ The sender only sends one to say that it cannot finish a root.
 | `DISK_FULL` | No space left on the receiving device |
 | `DAMAGED` | A file did not match its hash |
 | `UNREADABLE` | The sender cannot read a file, or it became shorter |
+| `CANCELLED` | The user of the device that sends this cancelled it |
 | `FAILED` | Anything else |
 
 After a failure the receiver removes what it has of that root. The other roots
 and the connection carry on. Chunks that were already on their way are ignored.
+
+### Resuming
+
+There is no separate message for this: the sender offers the item again, on a new
+connection. If the receiver still has part of it, `resume` in its answer lists, per
+file:
+
+| Field | Meaning |
+|---|---|
+| `offset` | Continue here |
+| `complete` | The file is already verified: skip it, with its `FileDone` |
+
+Files that are not listed start from the beginning. The hash in `FileDone` still
+covers the whole file, so the sender also reads the part it does not send.
+
+The receiver only continues an item from the same device with the same names, sizes
+and modification times.
 
 ---
 
@@ -119,6 +137,9 @@ An item is received as `<name>.peerdrop-part` in the download folder, and rename
 when it is complete. If the name is taken, it becomes `<name> (1)` and so on;
 nothing is ever replaced. A failed transfer removes only what it created.
 
+If the connection is lost, the item is kept for an hour so that it can be resumed.
+It is removed when the app exits.
+
 ---
 
 ## 5. Errors
@@ -127,11 +148,11 @@ nothing is ever replaced. A failed transfer removes only what it created.
 |---|---|
 | One item cannot be read, saved or verified | `RootResult` with the reason; the rest continues |
 | A message breaks the protocol | The connection is closed |
-| The connection is lost | Unfinished items fail on both devices |
+| The connection is lost | Unfinished items fail on both devices, and can be resumed |
 
 ---
 
 ## 6. Not yet part of the protocol
 
 - **Encryption.** Files and names are sent as they are. Only use networks you trust.
-- **Cancelling and resuming** a transfer.
+- **Resuming after the receiving app was restarted.**

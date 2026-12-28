@@ -1,3 +1,4 @@
+import {CancelTransfer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf} from "../utils/utils";
 
 const body = document.getElementById("transfers-body");
@@ -11,6 +12,7 @@ const allCount = document.getElementById("all-count");
 const sendCount = document.getElementById("send-file-count");
 const receiveCount = document.getElementById("receive-count");
 const failedCount = document.getElementById("failed-count");
+const cancelAllBtn = document.getElementById("cancel-all");
 const tabs = document.querySelectorAll(".transfers-panel .tab");
 
 const EMPTY_COPY = {
@@ -29,7 +31,7 @@ const DIR_META = {
  * Builds a transfer row. Keeps the `.transfer-card`, `.file-label`,
  * `.status-label` and `.progress-bar` hooks used by sender.js / receiver.js.
  */
-export function createTransferRow(fileName, direction) {
+export function createTransferRow(id, fileName, direction) {
     const type = fileTypeOf(fileName);
     const meta = DIR_META[direction];
     const row = document.createElement("div");
@@ -53,14 +55,32 @@ export function createTransferRow(fileName, direction) {
             </div>
         </div>
     `;
+    const cancel = rowButton("row-cancel", "close", `Cancel ${fileName}`);
+    cancel.addEventListener("click", () => {
+        // The row changes once the transfer has really stopped.
+        cancel.disabled = true;
+        row.querySelector(".status-label").textContent = "Cancelling…";
+        CancelTransfer(id);
+    });
+    row.appendChild(cancel);
     (direction === "send" ? sendList : receiveList).appendChild(row);
     refreshTransfersPanel();
     return row;
 }
 
+function rowButton(className, icon, label) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `row-dismiss ${className}`;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.innerHTML = `<span class="material-symbols-outlined">${icon}</span>`;
+    return btn;
+}
+
 /** Updates bar + label. At 100% the data is there, but not verified yet. */
 export function setRowProgress(row, progress, detail) {
-    if (!row) return;
+    if (!row || row.querySelector(".row-cancel")?.disabled) return;
     const pct = Math.max(0, Math.min(100, progress));
     row.querySelector(".progress-bar").style.width = `${pct}%`;
     row.querySelector(".status-label").textContent = pct >= 100 ? "Verifying…" : `${Math.floor(pct)}%`;
@@ -70,10 +90,12 @@ export function setRowProgress(row, progress, detail) {
 /** Shows that the item is verified and saved on the receiving device. */
 export function markRowDone(row) {
     if (!row) return;
+    row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-done");
     row.querySelector(".progress-bar").style.width = "100%";
     row.querySelector(".status-label").innerHTML =
         `<span class="material-symbols-outlined">check_circle</span>Done`;
+    refreshTransfersPanel();
 }
 
 /** Fades a finished row out, then removes it. */
@@ -87,25 +109,44 @@ export function removeRowAnimated(row, onRemoved) {
     }, 260);
 }
 
-/** Moves a row to the Failed list with a dismiss button. */
-export function markRowFailed(row, reason) {
+/**
+ * Moves a row to the Failed list, where it can be dismissed. If onRetry is
+ * given it can be tried again; it returns a promise.
+ */
+export function markRowFailed(row, reason, {cancelled = false, onRetry} = {}) {
     if (!row) return;
-    row.classList.remove("is-done");
+    row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-failed");
-    row.querySelector(".status-label").innerHTML =
-        `<span class="material-symbols-outlined">error</span>Failed`;
+    row.querySelector(".status-label").innerHTML = cancelled
+        ? "Cancelled"
+        : `<span class="material-symbols-outlined">error</span>Failed`;
     row.querySelector(".transfer-detail").textContent = reason || "";
-    if (!row.querySelector(".row-dismiss")) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "row-dismiss";
-        btn.setAttribute("aria-label", "Dismiss");
-        btn.innerHTML = `<span class="material-symbols-outlined">close</span>`;
-        btn.addEventListener("click", () => removeRowAnimated(row));
-        row.appendChild(btn);
+    const name = row.querySelector(".file-label").textContent;
+    if (onRetry) {
+        const retry = rowButton("row-retry", "refresh", `Send ${name} again`);
+        retry.addEventListener("click", async () => {
+            retry.disabled = true;
+            row.querySelector(".transfer-detail").textContent = "Waiting for the other device…";
+            await onRetry();
+            retry.disabled = false;
+            row.querySelector(".transfer-detail").textContent = reason || "";
+        });
+        row.appendChild(retry);
     }
+    const dismiss = rowButton("", "close", `Dismiss ${name}`);
+    dismiss.addEventListener("click", () => removeRowAnimated(row));
+    row.appendChild(dismiss);
     failedList.appendChild(row);
     refreshTransfersPanel();
+}
+
+/** Ends a row after a failed event: gone if cancelled here, else in Failed. */
+export function endRow(row, payload, onRetry) {
+    if (payload.cancelled === "here") {
+        removeRowAnimated(row);
+    } else {
+        markRowFailed(row, payload.reason, {cancelled: payload.cancelled === "there", onRetry});
+    }
 }
 
 export function refreshTransfersPanel() {
@@ -118,6 +159,7 @@ export function refreshTransfersPanel() {
     failedCount.textContent = nFailed;
     allCount.textContent = nSend + nReceive + nFailed;
     failedCount.classList.toggle("has-items", nFailed > 0);
+    cancelAllBtn.hidden = body.querySelectorAll(".row-cancel").length < 2;
 
     const filter = body.dataset.filter;
     const visible = {
@@ -129,6 +171,10 @@ export function refreshTransfersPanel() {
     emptyEl.hidden = visible > 0;
     [emptyTitle.textContent, emptyHint.textContent] = EMPTY_COPY[filter];
 }
+
+cancelAllBtn.addEventListener("click", () => {
+    body.querySelectorAll(".row-cancel:not(:disabled)").forEach(btn => btn.click());
+});
 
 tabs.forEach(tab => {
     tab.addEventListener("click", () => {

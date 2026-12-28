@@ -2,7 +2,7 @@ import {EventsOn} from "../../wailsjs/runtime";
 import {DisconnectPeer, PickFiles, PickFolder, SendFileToPeer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
 import {closeModal, onModalDismiss, openModal} from "../core/modal";
-import {createTransferRow, markRowDone, markRowFailed, removeRowAnimated, setRowProgress} from "./transfersPanel";
+import {createTransferRow, endRow, markRowDone, removeRowAnimated, setRowProgress} from "./transfersPanel";
 
 const connectionErrorMsg = document.getElementById('connection-error-msg');
 const ERROR_MODAL_ID = 'connection-error-modal';
@@ -28,21 +28,12 @@ const menu = document.getElementById('browse-dropdown-menu');
 
 
 const ongoingTransfers = new Map();
-// item id -> { peerId, card }
-
-
-function createTransferCard(id, peerId, fileName, transferId) {
-    const card = createTransferRow(fileName, "send");
-    card.dataset.transferId = transferId;
-    card.dataset.peerId = peerId;
-
-    ongoingTransfers.set(id, {peerId, card});
-}
+// item id -> card
 
 function takeTransfer(id) {
-    const transfer = ongoingTransfers.get(id);
+    const card = ongoingTransfers.get(id);
     ongoingTransfers.delete(id);
-    return transfer;
+    return card;
 }
 
 function initSendButton() {
@@ -84,29 +75,43 @@ if (document.readyState === "loading") {
 }
 
 
-EventsOn("transfer-start", (payload) => {
-    console.log(payload);
-    createTransferCard(payload.id, payload.peerId , payload.fileName, payload.transferId);
+EventsOn("transfer-start", ({id, peerId, path, fileName}) => {
+    // A failed attempt at the same thing is history now.
+    document.querySelectorAll("#failed-list .transfer-row").forEach(row => {
+        if (path && row.dataset.path === path && row.dataset.peerId === peerId) removeRowAnimated(row);
+    });
+    const card = createTransferRow(id, fileName, "send");
+    card.dataset.path = path;
+    card.dataset.peerId = peerId;
+    ongoingTransfers.set(id, card);
 });
 
-
 EventsOn("transfer-progress", (payload) => {
-    setRowProgress(ongoingTransfers.get(payload.id)?.card, parseFloat(payload.progress) * 100);
+    setRowProgress(ongoingTransfers.get(payload.id), parseFloat(payload.progress) * 100);
 });
 
 // The other device has verified and saved it.
 EventsOn("transfer-complete", (payload) => {
-    const transfer = takeTransfer(payload.id);
-    if (!transfer) return;
-    markRowDone(transfer.card);
-    setTimeout(() => removeRowAnimated(transfer.card), 2500);
+    const card = takeTransfer(payload.id);
+    if (!card) return;
+    markRowDone(card);
+    setTimeout(() => removeRowAnimated(card), 2500);
 });
 
 EventsOn("transfer-failed", (payload) => {
-    const transfer = takeTransfer(payload.id);
-    if (transfer) markRowFailed(transfer.card, payload.reason);
-    showToast(`Couldn't send "${payload.file}"`, payload.reason, "error");
+    const card = takeTransfer(payload.id);
+    if (card) endRow(card, payload, () => retrySend(card));
+    if (!payload.cancelled) showToast(`Couldn't send "${payload.file}"`, payload.reason, "error");
 });
+
+/** Offers a failed item again. What the other device still has is not resent. */
+async function retrySend(card) {
+    try {
+        await SendFileToPeer(card.dataset.peerId, [card.dataset.path]);
+    } catch (err) {
+        showToast("Couldn't try again", String(err?.message ?? err), "error");
+    }
+}
 
 EventsOn("wails:drop", (x, y, paths) => {
     console.log("DROP EVENT FIRED");
