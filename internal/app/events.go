@@ -55,6 +55,10 @@ func (a *App) dropRequests(s *session.PeerSession) {
 // the other device.
 func failureReason(err error, peer string, sending bool) string {
 	switch {
+	case errors.Is(err, session.ErrCancelled):
+		return "You cancelled it"
+	case errors.Is(err, session.ErrPeerCancelled):
+		return "Cancelled on " + peer
 	case errors.Is(err, session.ErrDiskFull) && sending:
 		return "Not enough disk space on " + peer
 	case errors.Is(err, session.ErrDiskFull):
@@ -69,6 +73,20 @@ func failureReason(err error, peer string, sending bool) string {
 		return "The connection to " + peer + " was lost"
 	default:
 		return "Something went wrong on one of the devices"
+	}
+}
+
+// failure describes how an item ended: the status for the history, and what
+// the frontend needs to show it.
+func failure(err error, peer discovery.Peer, sending bool) (status string, reason string, cancelled string) {
+	reason = failureReason(err, displayName(peer), sending)
+	switch {
+	case errors.Is(err, session.ErrCancelled):
+		return statusCancelled, reason, "here"
+	case errors.Is(err, session.ErrPeerCancelled):
+		return statusCancelled, reason, "there"
+	default:
+		return statusFailed, reason, ""
 	}
 }
 
@@ -88,7 +106,10 @@ func sendPayload(s *session.PeerSession, item session.Item, nameKey string) map[
 }
 
 func (e outgoingEvents) SendStarted(s *session.PeerSession, item session.Item) {
-	e.app.emit("transfer-start", sendPayload(s, item, "fileName"))
+	e.app.itemStarted(s, item)
+	payload := sendPayload(s, item, "fileName")
+	payload["path"] = item.Path // to send it again
+	e.app.emit("transfer-start", payload)
 }
 
 func (e outgoingEvents) SendProgress(s *session.PeerSession, item session.Item, sent, total int64) {
@@ -98,6 +119,7 @@ func (e outgoingEvents) SendProgress(s *session.PeerSession, item session.Item, 
 }
 
 func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item) {
+	e.app.itemEnded(item)
 	peer := s.GetPeerInfo()
 	slog.Info("sent", "name", item.Name, "peerId", peer.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, statusCompleted)
@@ -105,11 +127,13 @@ func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item)
 }
 
 func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, err error) {
+	e.app.itemEnded(item)
 	peer := s.GetPeerInfo()
 	slog.Warn("sending failed", "name", item.Name, "peerId", peer.ID, "err", err)
-	e.app.record(peer, item.TransferID, item.Name, directionSent, statusFailed)
+	status, reason, cancelled := failure(err, peer, true)
+	e.app.record(peer, item.TransferID, item.Name, directionSent, status)
 	payload := sendPayload(s, item, "file")
-	payload["reason"] = failureReason(err, displayName(peer), true)
+	payload["reason"], payload["cancelled"] = reason, cancelled
 	e.app.emit("transfer-failed", payload)
 }
 
@@ -148,7 +172,9 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 
 	var files []domain.FileMetadata
 	for _, r := range roots {
-		files = append(files, domain.FileMetadata{ID: r.GetId(), FileName: r.GetName(), FileSize: r.GetSize()})
+		files = append(files, domain.FileMetadata{
+			ID: r.GetId(), FileName: r.GetName(), FileSize: r.GetSize(), Received: s.Received(r),
+		})
 	}
 
 	a.mu.Lock()
@@ -172,7 +198,8 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	})
 }
 
-func (e incomingEvents) ReceiveStarted(_ *session.PeerSession, item session.Item, total int64) {
+func (e incomingEvents) ReceiveStarted(s *session.PeerSession, item session.Item, total int64) {
+	e.app.itemStarted(s, item)
 	e.app.emit("receiving-started", map[string]string{
 		"id":            item.ID,
 		"file":          item.Name,
@@ -191,6 +218,7 @@ func (e incomingEvents) ReceiveProgress(_ *session.PeerSession, item session.Ite
 }
 
 func (e incomingEvents) ReceiveCompleted(s *session.PeerSession, item session.Item) {
+	e.app.itemEnded(item)
 	peer := s.GetPeerInfo()
 	slog.Info("received", "name", item.Name, "peerId", peer.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusCompleted)
@@ -206,14 +234,17 @@ func (e incomingEvents) Error(s *session.PeerSession, err error) {
 }
 
 func (e incomingEvents) ReceiveFailed(s *session.PeerSession, item session.Item, err error) {
+	e.app.itemEnded(item)
 	peer := s.GetPeerInfo()
 	slog.Warn("receiving failed", "name", item.Name, "peerId", peer.ID, "err", err)
-	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusFailed)
+	status, reason, cancelled := failure(err, peer, false)
+	e.app.record(peer, item.TransferID, item.Name, directionReceived, status)
 	e.app.emit("receiving-failed", map[string]interface{}{
-		"peerId": peer.ID,
-		"id":     item.ID,
-		"file":   item.Name,
-		"reason": failureReason(err, displayName(peer), false),
+		"peerId":    peer.ID,
+		"id":        item.ID,
+		"file":      item.Name,
+		"reason":    reason,
+		"cancelled": cancelled,
 	})
 }
 

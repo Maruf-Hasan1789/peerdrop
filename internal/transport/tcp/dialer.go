@@ -32,14 +32,15 @@ func (dialer *Dialer) Dial(ctx context.Context, peer discovery.Peer, selfPeer *d
 	if err != nil {
 		return nil, err
 	}
-	setKeepAlive(conn)
+	return Connect(ctx, conn, *selfPeer)
+}
 
-	tcpConnection := &tcpConnection{
-		conn: conn,
-		peer: peer,
-		role: outbound,
-	}
-	if err := handshake(ctx, tcpConnection, selfPeer); err != nil {
+// Connect does the hello exchange on a connection this device opened, and
+// closes it if that fails.
+func Connect(ctx context.Context, conn net.Conn, self discovery.Peer) (Connection, error) {
+	setKeepAlive(conn)
+	tcpConnection := &tcpConnection{conn: conn, role: outbound}
+	if err := handshake(ctx, tcpConnection, &self); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

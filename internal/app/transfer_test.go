@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,12 @@ type sentEvent struct {
 type uiLog struct {
 	mu     sync.Mutex
 	events []sentEvent
+}
+
+func (l *uiLog) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = nil
 }
 
 func (l *uiLog) wait(t *testing.T, name string) any {
@@ -62,6 +69,21 @@ func newTestApp(t *testing.T, name string, ask bool) (*App, *uiLog) {
 // after discovery.
 func connectApps(t *testing.T, sender, receiver *App) *session.PeerSession {
 	t.Helper()
+	return connectAppsVia(t, sender, receiver, func(c net.Conn) net.Conn { return c })
+}
+
+// throttled makes sending slow enough to step in.
+type throttled struct{ net.Conn }
+
+func (c throttled) Write(b []byte) (int, error) {
+	if len(b) > 100_000 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return c.Conn.Write(b)
+}
+
+func connectAppsVia(t *testing.T, sender, receiver *App, wrap func(net.Conn) net.Conn) *session.PeerSession {
+	t.Helper()
 	l, err := transport.NewListener()
 	if err != nil {
 		t.Fatal(err)
@@ -69,10 +91,11 @@ func connectApps(t *testing.T, sender, receiver *App) *session.PeerSession {
 	go l.Serve(context.Background(), receiver.discovery.Self, receiver.HandleConnection)
 	t.Cleanup(func() { l.Close() })
 
-	target, self := receiver.discovery.Self(), sender.discovery.Self()
-	target.Port = l.GetPort()
-	target.Addresses = []net.IP{net.IPv4(127, 0, 0, 1)}
-	conn, err := (&transport.Dialer{}).Dial(context.Background(), target, &self)
+	raw, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(l.GetPort())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := transport.Connect(context.Background(), wrap(raw), sender.discovery.Self())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,4 +258,83 @@ func TestFailuresReachBothUsersWithAReason(t *testing.T) {
 	want := map[string]string{"id": req.Files[0].ID, "file": "notes.txt", "reason": "The file can't be read"}
 	wantFields(t, "transfer-failed", senderUI.wait(t, "transfer-failed"), want)
 	wantFields(t, "receiving-failed", receiverUI.wait(t, "receiving-failed"), want)
+}
+
+// begin offers a 40 MB file, accepts it, and waits until it is under way.
+func begin(t *testing.T, sender, receiver *App, senderUI, receiverUI *uiLog, path string) string {
+	t.Helper()
+	receiverUI.reset()
+	senderUI.reset()
+	go func() { _ = sender.SendFileToPeer("receiver-id", []string{path}) }()
+	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
+	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
+	})
+	receiverUI.wait(t, "receiving-started")
+	senderUI.wait(t, "transfer-start")
+	return req.Files[0].ID
+}
+
+func bigFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "big.bin")
+	if err := os.WriteFile(path, make([]byte, 40<<20), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCancelTransfer(t *testing.T) {
+	useTempConfig(t)
+	sender, senderUI := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	connectAppsVia(t, sender, receiver, func(c net.Conn) net.Conn { return throttled{c} })
+	path := bigFile(t)
+
+	id := begin(t, sender, receiver, senderUI, receiverUI, path)
+	sender.CancelTransfer(id)
+	wantFields(t, "transfer-failed", senderUI.wait(t, "transfer-failed"), map[string]string{"id": id, "cancelled": "here"})
+	wantFields(t, "receiving-failed", receiverUI.wait(t, "receiving-failed"), map[string]string{
+		"id": id, "cancelled": "there", "reason": "Cancelled on sender name"})
+
+	id = begin(t, sender, receiver, senderUI, receiverUI, path)
+	receiver.CancelTransfer(id)
+	wantFields(t, "receiving-failed", receiverUI.wait(t, "receiving-failed"), map[string]string{"cancelled": "here"})
+	wantFields(t, "transfer-failed", senderUI.wait(t, "transfer-failed"), map[string]string{"cancelled": "there"})
+	if got := statuses(t, sender); got["SENT big.bin CANCELLED"] == 0 || got["SENT big.bin FAILED"] != 0 {
+		t.Errorf("history: %v", got)
+	}
+	sender.CancelTransfer(id) // too late: nothing happens
+}
+
+// The sender is back before the receiver has noticed that the old connection
+// is dead.
+func TestReconnectingResumesAndExitCleansUp(t *testing.T) {
+	useTempConfig(t)
+	sender, senderUI := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	slow := func(c net.Conn) net.Conn { return throttled{c} }
+	connectAppsVia(t, sender, receiver, slow)
+	path := bigFile(t)
+	begin(t, sender, receiver, senderUI, receiverUI, path)
+	time.Sleep(100 * time.Millisecond)
+
+	connectAppsVia(t, sender, receiver, slow) // replaces the first one
+	receiverUI.wait(t, "receiving-failed")
+	receiverUI.reset()
+	go func() { _ = sender.SendFileToPeer("receiver-id", []string{path}) }()
+	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
+	if got := req.Files[0].Received; got <= 0 || got >= 40<<20 {
+		t.Errorf("the request says %d bytes are here already", got)
+	}
+	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
+	})
+	receiverUI.wait(t, "receiving-progress")
+
+	// Quitting now leaves nothing behind.
+	receiver.Shutdown()
+	if left, _ := os.ReadDir(receiver.currentSettings().DownloadPath); len(left) != 0 {
+		t.Errorf("left %s behind", left[0].Name())
+	}
 }

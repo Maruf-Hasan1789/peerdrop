@@ -23,6 +23,7 @@ const (
 	statusCompleted = "COMPLETED"
 	statusFailed    = "FAILED"
 	statusDeclined  = "DECLINED"
+	statusCancelled = "CANCELLED"
 )
 
 // transferHistory is one entry, as stored on disk and shown in the frontend.
@@ -31,7 +32,7 @@ type transferHistory struct {
 	TransferID   string `json:"transfer_id"`
 	FileName     string `json:"file_name"`
 	TransferType string `json:"transfer_type"` // SENT or RECEIVED
-	Status       string `json:"status"`        // COMPLETED, FAILED or DECLINED
+	Status       string `json:"status"`        // COMPLETED, FAILED, DECLINED or CANCELLED
 	TimeStamp    int64  `json:"time_stamp"`
 }
 
