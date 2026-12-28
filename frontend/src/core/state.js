@@ -38,6 +38,7 @@ function isSent(item) {
 const STATUS_VIEW = {
     COMPLETED: ["Completed", "is-ok"],
     DECLINED: ["Declined", ""],
+    CANCELLED: ["Cancelled", ""],
     FAILED: ["Failed", "is-failed"],
 };
 
