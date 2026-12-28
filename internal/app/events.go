@@ -1,7 +1,7 @@
 package app
 
 import (
-	"fmt"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -9,7 +9,6 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/domain"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transfer"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -48,10 +47,26 @@ func (a *App) dropRequests(s *session.PeerSession) {
 	}
 	a.mu.Unlock()
 	for id, request := range gone {
-		for _, r := range request.roots {
-			a.transferRegistry.Remove(s.GetPeerInfo().ID, r.GetId())
-		}
 		a.requestGone(id, request, "disconnected")
+	}
+}
+
+// failureReason says why a transfer failed, for the user. The reasons read the
+// same on both devices.
+func failureReason(err error, peer string) string {
+	switch {
+	case errors.Is(err, session.ErrDiskFull):
+		return "Not enough disk space"
+	case errors.Is(err, session.ErrDamaged):
+		return "The file arrived damaged. Try again"
+	case errors.Is(err, session.ErrFileChanged):
+		return "The file changed while it was being sent"
+	case errors.Is(err, session.ErrUnreadable):
+		return "The file can't be read"
+	case errors.Is(err, session.ErrConnectionLost):
+		return "The connection to " + peer + " was lost"
+	default:
+		return "Something went wrong on one of the devices"
 	}
 }
 
@@ -71,21 +86,18 @@ func sendPayload(s *session.PeerSession, item session.Item, nameKey string) map[
 }
 
 func (e outgoingEvents) SendStarted(s *session.PeerSession, item session.Item) {
-	//need to update the transferred bytes and totalbytes in future
-	e.app.transferRegistry.AddTransferredFile(s.GetPeerInfo().ID, item.TransferID, item.ID, item.Name, transfer.InProgress, 0, 0, transfer.Outgoing)
 	e.app.emit("transfer-start", sendPayload(s, item, "fileName"))
 }
 
 func (e outgoingEvents) SendProgress(s *session.PeerSession, item session.Item, sent, total int64) {
 	payload := sendPayload(s, item, "file")
-	payload["progress"] = fmt.Sprintf("%.2f", float64(sent)/float64(total))
+	payload["progress"] = strconv.FormatFloat(float64(sent)/float64(total), 'f', 4, 64)
 	e.app.emit("transfer-progress", payload)
 }
 
 func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item) {
 	peer := s.GetPeerInfo()
 	slog.Info("sent", "name", item.Name, "peerId", peer.ID)
-	e.app.transferRegistry.Remove(peer.ID, item.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, statusCompleted)
 	e.app.emit("transfer-complete", sendPayload(s, item, "file"))
 }
@@ -93,11 +105,10 @@ func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item)
 func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, err error) {
 	peer := s.GetPeerInfo()
 	slog.Warn("sending failed", "name", item.Name, "peerId", peer.ID, "err", err)
-	e.app.removeSession(peer.ID, s)
-	// Each item reports its own failure, so record only this one.
-	e.app.transferRegistry.Remove(peer.ID, item.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, statusFailed)
-	e.app.emit("transfer-failed", sendPayload(s, item, "file"))
+	payload := sendPayload(s, item, "file")
+	payload["reason"] = failureReason(err, displayName(peer))
+	e.app.emit("transfer-failed", payload)
 }
 
 func (e outgoingEvents) SendDeclined(s *session.PeerSession, transferId string, roots []*pb.RootEntry) {
@@ -135,7 +146,6 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 
 	var files []domain.FileMetadata
 	for _, r := range roots {
-		a.transferRegistry.AddTransferredFile(peer.ID, transferId, r.GetId(), r.GetName(), transfer.Pending, 0, r.GetSize(), transfer.Incoming)
 		files = append(files, domain.FileMetadata{ID: r.GetId(), FileName: r.GetName(), FileSize: r.GetSize()})
 	}
 
@@ -181,7 +191,6 @@ func (e incomingEvents) ReceiveProgress(_ *session.PeerSession, item session.Ite
 func (e incomingEvents) ReceiveCompleted(s *session.PeerSession, item session.Item) {
 	peer := s.GetPeerInfo()
 	slog.Info("received", "name", item.Name, "peerId", peer.ID)
-	e.app.transferRegistry.Remove(peer.ID, item.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusCompleted)
 	e.app.emit("file-received", map[string]interface{}{
 		"id":   item.ID,
@@ -194,22 +203,20 @@ func (e incomingEvents) Error(s *session.PeerSession, err error) {
 	slog.Warn("session error", "peer", s.GetPeerInfo().Name, "err", err)
 }
 
-func (e incomingEvents) Disconnected(s *session.PeerSession) {
+func (e incomingEvents) ReceiveFailed(s *session.PeerSession, item session.Item, err error) {
 	peer := s.GetPeerInfo()
-	slog.Info("peer disconnected", "peer", peer.Name)
+	slog.Warn("receiving failed", "name", item.Name, "peerId", peer.ID, "err", err)
+	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusFailed)
+	e.app.emit("receiving-failed", map[string]interface{}{
+		"peerId": peer.ID,
+		"id":     item.ID,
+		"file":   item.Name,
+		"reason": failureReason(err, displayName(peer)),
+	})
+}
+
+func (e incomingEvents) Disconnected(s *session.PeerSession) {
+	slog.Info("peer disconnected", "peer", s.GetPeerInfo().Name)
 	e.app.dropRequests(s)
-	for _, t := range e.app.transferRegistry.GetAllTransfersByPeerId(peer.ID) {
-		if (t.Status == transfer.InProgress || t.Status == transfer.Pending) && t.Direction == transfer.Incoming {
-			slog.Warn("receiving failed", "name", t.RootName, "peerId", peer.ID)
-			s.DiscardIncomingRoot(t.RootID)
-			e.app.transferRegistry.Remove(peer.ID, t.RootID)
-			e.app.record(peer, t.TransferId, t.RootName, directionReceived, statusFailed)
-			e.app.emit("receiving-failed", map[string]interface{}{
-				"peerId": peer.ID,
-				"Id":     t.RootID,
-				"file":   t.RootName,
-			})
-		}
-	}
 	e.app.connectionLost(s)
 }

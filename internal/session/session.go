@@ -2,7 +2,7 @@
 //
 // session.go owns the connection and its read loop, sender.go and offer.go
 // send files, receiver.go saves them, and validate.go and paths.go check
-// everything a peer sends. What happens is reported through Events.
+// everything a peer sends. result.go lists how a transfer can fail. What happens is reported through Events.
 package session
 
 import (
@@ -111,15 +111,9 @@ func (s *PeerSession) AllowRoots(transferId string, all bool, rootIds []string) 
 	s.receiver.allow(transferId, all, rootIds)
 }
 
-// DiscardIncomingRoot abandons an unfinished download and removes the files
-// and folders created for it, and nothing else. Call it from a session
-// event or after the session has ended.
-func (s *PeerSession) DiscardIncomingRoot(rootId string) {
-	s.receiver.discard(rootId)
-}
-
 func (s *PeerSession) readLoop() {
 	defer close(s.done)
+	defer s.receiver.connectionLost() // also when we ended the session
 	// A bug in one connection must not take the whole app down: end only
 	// this session and report it as a disconnect.
 	defer func() {
@@ -157,6 +151,12 @@ func (s *PeerSession) handleMessage(header []byte, payload []byte) {
 		s.receiver.handleOffer(msg)
 	case pb.MessageType_MESSAGE_TYPE_CHUNK:
 		s.receiver.handleChunk(msg, payload)
+	case pb.MessageType_MESSAGE_TYPE_DONE:
+		s.receiver.handleDone(msg)
+	case pb.MessageType_MESSAGE_TYPE_RESULT:
+		if !s.sender.handleResult(msg.GetResult()) {
+			s.receiver.handleResult(msg)
+		}
 	case pb.MessageType_MESSAGE_TYPE_CONTROL:
 		s.sender.handleControl(msg)
 	default:
@@ -165,6 +165,7 @@ func (s *PeerSession) handleMessage(header []byte, payload []byte) {
 }
 
 func (s *PeerSession) disconnected(err error) {
+	s.receiver.connectionLost()
 	s.events.Disconnected(s)
 	if !errors.Is(err, io.EOF) {
 		s.events.Error(s, err)
@@ -172,8 +173,8 @@ func (s *PeerSession) disconnected(err error) {
 }
 
 // fail reports a fatal problem with the incoming stream and closes the
-// connection. The read loop then ends and reports a disconnect, which cleans
-// up any partial downloads.
+// connection. The read loop then ends, which cleans up unfinished downloads
+// and reports a disconnect.
 func (s *PeerSession) fail(err error) {
 	slog.Warn("closing connection", "peer", s.peer.Name, "err", err)
 	s.events.Error(s, err)

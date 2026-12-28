@@ -11,7 +11,6 @@ import (
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transfer"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
@@ -46,8 +45,8 @@ func (l *uiLog) wait(t *testing.T, name string) any {
 
 func newTestApp(t *testing.T, name string, ask bool) (*App, *uiLog) {
 	t.Helper()
-	self := discovery.Peer{ID: name + "-id", Name: name, UserName: name + " name", Version: "1"}
-	a := NewApp(discovery.New(self), transfer.NewRegistry())
+	self := discovery.Peer{ID: name + "-id", Name: name, UserName: name + " name", Version: discovery.ProtocolVersion}
+	a := NewApp(discovery.New(self))
 	a.ctx = context.Background()
 	a.settings = &Settings{DownloadPath: t.TempDir(), IsPermissionRequiredToSendFiles: ask}
 	l := &uiLog{}

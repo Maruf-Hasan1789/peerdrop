@@ -7,24 +7,26 @@ option go_package = "github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb";
 enum Protocol {
   VERSION_UNSPECIFIED = 0;
   VERSION_V1 = 1;
+  VERSION_V2 = 2;
 }
 
 enum MessageType {
+  reserved 4; // ACK, never used
+
   MESSAGE_TYPE_UNSPECIFIED = 0;
   MESSAGE_TYPE_HELLO = 1;
   MESSAGE_TYPE_HANDSHAKE = 2;
   MESSAGE_TYPE_CHUNK = 3;
-  MESSAGE_TYPE_ACK = 4;
   MESSAGE_TYPE_CONTROL = 5;
   MESSAGE_TYPE_DONE = 6;
+  MESSAGE_TYPE_RESULT = 7;
 }
 
 enum ControlAction {
+  reserved 2 to 4; // pause, resume and error, never used
+
   CONTROL_ACTION_UNSPECIFIED = 0;
   CONTROL_ACTION_HANDSHAKE_ACK = 1;
-  CONTROL_ACTION_PAUSE = 2;
-  CONTROL_ACTION_RESUME = 3;
-  CONTROL_ACTION_ERROR = 4;
 }
 
 enum RootEntryType {
@@ -50,9 +52,9 @@ message Message {
     Hello hello = 5;
     Handshake handshake = 6;
     Chunk chunk = 7;
-    Ack ack = 8;
-    Resume resume = 9;
     Control control = 10;
+    FileDone done = 11;
+    RootResult result = 12;
   }
 }
 
@@ -79,39 +81,59 @@ message RootEntry {
 }
 
 message FileMeta {
+  reserved 4; // checksum, never used
+
   string id = 1;
   string path = 2;
   int64 size = 3;
-  string checksum = 4;
 }
 
+// Part of a file, with the bytes as payload. The chunks of a file are sent in
+// order and without gaps.
 message Chunk {
+  reserved 3, 4, 6, 7; // v1: index, total, size, checksum
+
   string root_id = 1;
   string file_id = 2;
-  int32 index = 3;
-  int32 total = 4;
   int64 offset = 5;
-  int64 size = 6;
-  string checksum = 7;
 }
 
-message Ack {
-  string file_id = 1;
-  int32 index = 2;
-  bool ok = 3;
-  string error = 4;
+// Sent after the last chunk of a file. A folder without files is finished by
+// one FileDone without a file_id.
+message FileDone {
+  string root_id = 1;
+  string file_id = 2;
+  bytes sha256 = 3; // of the whole file
 }
 
-message Resume {
-  string file_id = 1;
-  repeated int32 missing = 2;
+enum RootStatus {
+  ROOT_STATUS_UNSPECIFIED = 0;
+  // The receiver has verified and saved everything. Only sent by receivers.
+  ROOT_STATUS_SAVED = 1;
+  // Something went wrong on the side that sends this.
+  ROOT_STATUS_FAILED = 2;
+  // The receiver's disk is full.
+  ROOT_STATUS_DISK_FULL = 3;
+  // A file did not match its hash.
+  ROOT_STATUS_DAMAGED = 4;
+  // The sender cannot read a file, or it changed while being sent.
+  ROOT_STATUS_UNREADABLE = 5;
 }
+
+// The end of one root. The receiver sends it once per accepted root; the
+// sender only to report that it cannot finish. Other roots are unaffected.
+message RootResult {
+  string root_id = 1;
+  RootStatus status = 2;
+}
+
 
 message Control {
+  reserved 4; // details, never read
+
   ControlAction action = 1;
   repeated FileControl files = 2;
   PermissionMode mode = 3;
-  string details = 4;
 }
 
 message FileControl {

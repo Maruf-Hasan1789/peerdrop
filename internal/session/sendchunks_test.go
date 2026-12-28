@@ -17,12 +17,9 @@ func collectChunks(t *testing.T, data []byte, size int64, chunk int, shortReads 
 	}
 	var got []byte
 	var offsets []int64
-	err := forEachChunk(reader, size, chunk, func(index, offset int64, d []byte) error {
-		if offset != index*int64(chunk) {
-			t.Errorf("chunk %d at offset %d", index, offset)
-		}
+	err := forEachChunk(reader, size, chunk, func(offset int64, d []byte) error {
 		if int64(len(got)) != offset {
-			t.Errorf("chunk %d offset %d but %d bytes sent before it", index, offset, len(got))
+			t.Errorf("offset %d but %d bytes sent before it", offset, len(got))
 		}
 		offsets = append(offsets, offset)
 		got = append(got, d...)

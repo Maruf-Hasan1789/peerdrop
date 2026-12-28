@@ -15,7 +15,7 @@ import (
 
 // ProtocolVersion is announced and exchanged when connecting. Devices only
 // exchange files if it is the same on both.
-const ProtocolVersion = "1"
+const ProtocolVersion = "2"
 
 type Peer struct {
 	ID        string

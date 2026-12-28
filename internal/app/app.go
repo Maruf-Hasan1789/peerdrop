@@ -12,7 +12,6 @@ import (
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transfer"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
@@ -25,7 +24,6 @@ type App struct {
 	discovery          *discovery.Discovery
 	settings           *Settings // guarded by settingsMu
 	settingsMu         sync.Mutex
-	transferRegistry   *transfer.Registry
 	history            history
 	pendingPermissions map[string]pendingPermission
 	requestTimeout     time.Duration
@@ -53,10 +51,9 @@ type FileReceivePermissionResponse struct {
 	Files map[string]bool   `json:"files"`
 }
 
-func NewApp(d *discovery.Discovery, registry *transfer.Registry) *App {
+func NewApp(d *discovery.Discovery) *App {
 	return &App{
 		discovery:          d,
-		transferRegistry:   registry,
 		pendingPermissions: make(map[string]pendingPermission),
 		requestTimeout:     requestTimeout,
 		sessions:           make(map[string]*session.PeerSession),
@@ -402,9 +399,7 @@ func (a *App) answerRequest(transferId string, request pendingPermission, permRe
 		control.Files = append(control.Files, &pb.FileControl{FileId: r.GetId(), Allowed: allowed})
 		if allowed {
 			accepted = append(accepted, r.GetId())
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(r.GetId(), transfer.InProgress)
 		} else {
-			a.transferRegistry.Remove(peer.ID, r.GetId())
 			a.record(peer, transferId, r.GetName(), directionReceived, statusDeclined)
 		}
 	}
@@ -413,7 +408,7 @@ func (a *App) answerRequest(transferId string, request pendingPermission, permRe
 	// the sender is told it may start.
 	request.session.AllowRoots(transferId, false, accepted)
 	err := request.session.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V1),
+		Version: int32(pb.Protocol_VERSION_V2),
 		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
 		Id:      transferId,
 		Payload: &pb.Message_Control{Control: control},
