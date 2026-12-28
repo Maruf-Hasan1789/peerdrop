@@ -15,6 +15,10 @@ import (
 const maxPendingHandshakes = 16
 
 type Listener struct {
+	// OnIncompatible, if set before Serve, is told about peers that tried
+	// to connect with another protocol version.
+	OnIncompatible func(*IncompatibleError)
+
 	listener net.Listener
 }
 
@@ -70,6 +74,10 @@ func (listener *Listener) Serve(ctx context.Context, self func() discovery.Peer,
 			<-pending
 			if err != nil {
 				slog.Warn("hello failed", "from", raw.RemoteAddr(), "err", err)
+				var incompatible *IncompatibleError
+				if listener.OnIncompatible != nil && errors.As(err, &incompatible) {
+					listener.OnIncompatible(incompatible)
+				}
 				return
 			}
 			handle(conn)

@@ -71,7 +71,7 @@ export function updatePeerListUI() {
             </div>
             <div class="peer-info">
                 <span class="peer-name">${escapeHtml(peer.user_name || 'Peer')}</span>
-                <span class="peer-meta">Online · Port ${escapeHtml(String(peer.port))}</span>
+                <span class="peer-meta">${peer.compatible === false ? "Needs a PeerDrop update" : `Online · Port ${escapeHtml(String(peer.port))}`}</span>
             </div>
             <span class="peer-check material-symbols-outlined" aria-hidden="true">check_circle</span>
         `;

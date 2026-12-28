@@ -11,47 +11,48 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func handshake(ctx context.Context, conn *tcpConnection, peer *discovery.Peer) error {
-	_ = conn.conn.SetDeadline(time.Now().Add(30 * time.Second))
+// IncompatibleError means the devices speak different protocol versions.
+type IncompatibleError struct {
+	Peer        discovery.Peer
+	SelfVersion string
+}
 
+func (e *IncompatibleError) Error() string {
+	return fmt.Sprintf("version mismatch: peer has %q, this device %q", e.Peer.Version, e.SelfVersion)
+}
+
+// handshake exchanges hellos and fills in conn.peer. Both sides always send
+// theirs, so that each learns the other's version if they do not match.
+func handshake(ctx context.Context, conn *tcpConnection, self *discovery.Peer) error {
+	_ = conn.conn.SetDeadline(time.Now().Add(30 * time.Second))
 	defer conn.conn.SetDeadline(time.Time{})
 
-	//send hello
 	if conn.role == outbound {
-		if err := sendHello(ctx, conn, peer); err != nil {
+		if err := sendHello(ctx, conn, self); err != nil {
 			return err
 		}
 	}
-
-	//receive hello
-	remoteHello, err := receiveHello(conn)
-
+	hello, err := receiveHello(conn)
 	if err != nil {
 		return err
 	}
-
-	if remoteHello.GetVersion() != peer.Version {
-		return fmt.Errorf("version mismatch: peer has %q, this device %q", remoteHello.GetVersion(), peer.Version)
-	}
-
 	if conn.role == inbound {
-		if err := sendHello(ctx, conn, peer); err != nil {
+		if err := sendHello(ctx, conn, self); err != nil {
 			return err
 		}
 	}
 
-	remotePeer := discovery.Peer{
-		ID:       remoteHello.GetId(),
-		Name:     remoteHello.GetName(),
-		Port:     int(remoteHello.GetPort()),
-		Version:  remoteHello.GetVersion(),
-		UserName: remoteHello.GetUserName(),
+	conn.peer = discovery.Peer{
+		ID:       hello.GetId(),
+		Name:     hello.GetName(),
+		Port:     int(hello.GetPort()),
+		Version:  hello.GetVersion(),
+		UserName: hello.GetUserName(),
 	}
-
-	conn.peer = remotePeer
-
-	slog.Info("connected", "peer", remotePeer.Name, "peerId", remotePeer.ID)
-
+	if conn.peer.Version != self.Version {
+		return &IncompatibleError{Peer: conn.peer, SelfVersion: self.Version}
+	}
+	slog.Info("connected", "peer", conn.peer.Name, "peerId", conn.peer.ID)
 	return nil
 }
 

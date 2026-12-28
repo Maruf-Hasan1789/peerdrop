@@ -125,3 +125,32 @@ func TestDialWithoutAddress(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func TestDifferentVersionsTellBothSides(t *testing.T) {
+	l, err := NewListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	reported := make(chan *IncompatibleError, 1)
+	l.OnIncompatible = func(e *IncompatibleError) { reported <- e }
+	go l.Serve(context.Background(),
+		func() discovery.Peer { return discovery.Peer{ID: "server", UserName: "Eren", Version: "2"} },
+		func(Connection) { t.Error("an incompatible peer was let in") })
+
+	_, err = (&Dialer{}).Dial(context.Background(),
+		discovery.Peer{Port: l.GetPort(), Addresses: []net.IP{net.IPv4(127, 0, 0, 1)}},
+		&discovery.Peer{ID: "client", UserName: "Mikasa", Version: "1"})
+	var mine *IncompatibleError
+	if !errors.As(err, &mine) || mine.Peer.UserName != "Eren" || mine.Peer.Version != "2" {
+		t.Errorf("client got %v", err)
+	}
+	select {
+	case e := <-reported:
+		if e.Peer.UserName != "Mikasa" || !e.Peer.OlderThan(e.SelfVersion) {
+			t.Errorf("server got %+v", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server was not told")
+	}
+}

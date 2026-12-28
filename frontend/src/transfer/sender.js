@@ -123,7 +123,7 @@ function initSendButton() {
             resetFileSelection();
         } catch (err) {
             console.error("Error while sending file:", err);
-            showConnectionError("The connection to the device was lost before the transfer started. Check that it's still on the same network.");
+            showConnectionError(String(err?.message ?? err));
         }
     });
 }
@@ -368,6 +368,10 @@ toggle.addEventListener('click', (e) => {
 document.addEventListener('click', () => {
     menu.style.display = 'none';
     toggle.classList.remove('is-open');
+});
+
+EventsOn("peer-incompatible", ({message}) => {
+    showToast("A device couldn't send you files", message, "error");
 });
 
 EventsOn("transfer-unanswered", () => {
