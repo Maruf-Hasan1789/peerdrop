@@ -58,19 +58,22 @@ export function createTransferRow(fileName, direction) {
     return row;
 }
 
-/** Updates bar + label; shows a "Done" state at 100%. */
+/** Updates bar + label. At 100% the data is there, but not verified yet. */
 export function setRowProgress(row, progress, detail) {
     if (!row) return;
     const pct = Math.max(0, Math.min(100, progress));
     row.querySelector(".progress-bar").style.width = `${pct}%`;
-    const label = row.querySelector(".status-label");
-    if (pct >= 100) {
-        row.classList.add("is-done");
-        label.innerHTML = `<span class="material-symbols-outlined">check_circle</span>Done`;
-    } else {
-        label.textContent = `${Math.floor(pct)}%`;
-    }
+    row.querySelector(".status-label").textContent = pct >= 100 ? "Verifying…" : `${Math.floor(pct)}%`;
     if (detail !== undefined) row.querySelector(".transfer-detail").textContent = detail;
+}
+
+/** Shows that the item is verified and saved on the receiving device. */
+export function markRowDone(row) {
+    if (!row) return;
+    row.classList.add("is-done");
+    row.querySelector(".progress-bar").style.width = "100%";
+    row.querySelector(".status-label").innerHTML =
+        `<span class="material-symbols-outlined">check_circle</span>Done`;
 }
 
 /** Fades a finished row out, then removes it. */

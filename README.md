@@ -201,7 +201,7 @@ peerdrop
 Detailed documentation is available in the **[docs](./docs)** directory.
 
 - **[Architecture](./docs/architecture.md)** – Learn about the internal structure, modules, and data flow.
-- **[File Transfer Protocol](./docs/file-transfer-protocol.md)** – Explanation of chunked file transfer, resume support, and network handling.
+- **[File Transfer Protocol](./docs/file-transfer-protocol.md)** – How files are offered, sent, verified and confirmed.
 - **[Development Guide](./docs/development-guide.md)** – Step-by-step setup, build instructions, and contribution guidelines.
 - **[FAQ](./docs/faq.md)** – Common questions and troubleshooting tips.
 
