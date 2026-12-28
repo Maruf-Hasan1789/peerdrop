@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
@@ -104,11 +105,56 @@ func (s *PeerSession) SendToPeer(transferId string, paths []string) error {
 	return s.sender.offer(transferId, paths)
 }
 
-// AllowRoots records which roots of an offer the user accepted. Call it
-// before telling the sender, so the first chunk is already allowed. With
-// all set, every root of the transfer is accepted.
-func (s *PeerSession) AllowRoots(transferId string, all bool, rootIds []string) {
-	s.receiver.allow(transferId, all, rootIds)
+// KeepPartials makes interrupted downloads resumable. Call it before Start.
+func (s *PeerSession) KeepPartials(p *Partials) {
+	s.receiver.partials = p
+}
+
+// Received returns how much of an offered root is already here from an
+// interrupted transfer.
+func (s *PeerSession) Received(root *pb.RootEntry) int64 {
+	if s.receiver.partials == nil {
+		return 0
+	}
+	return s.receiver.partials.received(partialKey(s.peer.ID, root))
+}
+
+// Answer replies to an offer. Only the accepted roots will be received.
+func (s *PeerSession) Answer(transferId string, roots []*pb.RootEntry, accepted []string) error {
+	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK}
+	switch len(accepted) {
+	case 0:
+		control.Mode = pb.PermissionMode_PERMISSION_MODE_NONE
+	case len(roots):
+		control.Mode = pb.PermissionMode_PERMISSION_MODE_ALL
+	default:
+		control.Mode = pb.PermissionMode_PERMISSION_MODE_PARTIAL
+	}
+	for _, r := range roots {
+		control.Files = append(control.Files, &pb.FileControl{
+			FileId: r.GetId(), Allowed: slices.Contains(accepted, r.GetId()),
+		})
+	}
+	// Everything must be ready before the sender is told to start.
+	s.receiver.allow(transferId, accepted)
+	control.Resume = s.receiver.resume(accepted)
+	err := s.Send(&pb.Message{
+		Version: int32(pb.Protocol_VERSION_V2),
+		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
+		Id:      transferId,
+		Payload: &pb.Message_Control{Control: control},
+	}, nil)
+	if err != nil {
+		// The read loop may have ended already, before these were accepted.
+		s.receiver.connectionLost()
+	}
+	return err
+}
+
+// Cancel stops sending or receiving an item and tells the peer. It reports
+// false if the item is not in progress. Events reports ErrCancelled.
+func (s *PeerSession) Cancel(itemId string) bool {
+	return s.sender.end(itemId, ErrCancelled) || s.receiver.cancel(itemId)
 }
 
 func (s *PeerSession) readLoop() {

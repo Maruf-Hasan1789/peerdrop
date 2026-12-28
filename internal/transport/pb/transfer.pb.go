@@ -292,6 +292,8 @@ const (
 	RootStatus_ROOT_STATUS_DAMAGED RootStatus = 4
 	// The sender cannot read a file, or it changed while being sent.
 	RootStatus_ROOT_STATUS_UNREADABLE RootStatus = 5
+	// The user cancelled it.
+	RootStatus_ROOT_STATUS_CANCELLED RootStatus = 6
 )
 
 // Enum value maps for RootStatus.
@@ -303,6 +305,7 @@ var (
 		3: "ROOT_STATUS_DISK_FULL",
 		4: "ROOT_STATUS_DAMAGED",
 		5: "ROOT_STATUS_UNREADABLE",
+		6: "ROOT_STATUS_CANCELLED",
 	}
 	RootStatus_value = map[string]int32{
 		"ROOT_STATUS_UNSPECIFIED": 0,
@@ -311,6 +314,7 @@ var (
 		"ROOT_STATUS_DISK_FULL":   3,
 		"ROOT_STATUS_DAMAGED":     4,
 		"ROOT_STATUS_UNREADABLE":  5,
+		"ROOT_STATUS_CANCELLED":   6,
 	}
 )
 
@@ -736,6 +740,7 @@ type FileMeta struct {
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	Modified      int64                  `protobuf:"varint,5,opt,name=modified,proto3" json:"modified,omitempty"` // milliseconds since 1970
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -787,6 +792,13 @@ func (x *FileMeta) GetPath() string {
 func (x *FileMeta) GetSize() int64 {
 	if x != nil {
 		return x.Size
+	}
+	return 0
+}
+
+func (x *FileMeta) GetModified() int64 {
+	if x != nil {
+		return x.Modified
 	}
 	return 0
 }
@@ -970,10 +982,13 @@ func (x *RootResult) GetStatus() RootStatus {
 }
 
 type Control struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Action        ControlAction          `protobuf:"varint,1,opt,name=action,proto3,enum=transport.ControlAction" json:"action,omitempty"`
-	Files         []*FileControl         `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
-	Mode          PermissionMode         `protobuf:"varint,3,opt,name=mode,proto3,enum=transport.PermissionMode" json:"mode,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Action ControlAction          `protobuf:"varint,1,opt,name=action,proto3,enum=transport.ControlAction" json:"action,omitempty"`
+	Files  []*FileControl         `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
+	Mode   PermissionMode         `protobuf:"varint,3,opt,name=mode,proto3,enum=transport.PermissionMode" json:"mode,omitempty"`
+	// What the receiver still has of accepted files from an interrupted
+	// transfer. Files that are not listed start from the beginning.
+	Resume        []*FileProgress `protobuf:"bytes,5,rep,name=resume,proto3" json:"resume,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1029,6 +1044,13 @@ func (x *Control) GetMode() PermissionMode {
 	return PermissionMode_PERMISSION_MODE_UNSPECIFIED
 }
 
+func (x *Control) GetResume() []*FileProgress {
+	if x != nil {
+		return x.Resume
+	}
+	return nil
+}
+
 type FileControl struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
@@ -1081,6 +1103,66 @@ func (x *FileControl) GetAllowed() bool {
 	return false
 }
 
+type FileProgress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
+	Offset        int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`     // continue here
+	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"` // already verified: skip it, with its FileDone
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileProgress) Reset() {
+	*x = FileProgress{}
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileProgress) ProtoMessage() {}
+
+func (x *FileProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileProgress.ProtoReflect.Descriptor instead.
+func (*FileProgress) Descriptor() ([]byte, []int) {
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *FileProgress) GetFileId() string {
+	if x != nil {
+		return x.FileId
+	}
+	return ""
+}
+
+func (x *FileProgress) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *FileProgress) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
 var File_internal_transport_pb_transfer_proto protoreflect.FileDescriptor
 
 const file_internal_transport_pb_transfer_proto_rawDesc = "" +
@@ -1117,11 +1199,12 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
 	"\x04type\x18\x03 \x01(\x0e2\x18.transport.RootEntryTypeR\x04type\x12)\n" +
 	"\x05files\x18\x04 \x03(\v2\x13.transport.FileMetaR\x05files\x12\x12\n" +
-	"\x04size\x18\x05 \x01(\x03R\x04size\"H\n" +
+	"\x04size\x18\x05 \x01(\x03R\x04size\"d\n" +
 	"\bFileMeta\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x03R\x04sizeJ\x04\b\x04\x10\x05\"i\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\x12\x1a\n" +
+	"\bmodified\x18\x05 \x01(\x03R\bmodifiedJ\x04\b\x04\x10\x05\"i\n" +
 	"\x05Chunk\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x17\n" +
 	"\afile_id\x18\x02 \x01(\tR\x06fileId\x12\x16\n" +
@@ -1133,14 +1216,19 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\n" +
 	"RootResult\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12-\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x15.transport.RootStatusR\x06status\"\x9e\x01\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x15.transport.RootStatusR\x06status\"\xcf\x01\n" +
 	"\aControl\x120\n" +
 	"\x06action\x18\x01 \x01(\x0e2\x18.transport.ControlActionR\x06action\x12,\n" +
 	"\x05files\x18\x02 \x03(\v2\x16.transport.FileControlR\x05files\x12-\n" +
-	"\x04mode\x18\x03 \x01(\x0e2\x19.transport.PermissionModeR\x04modeJ\x04\b\x04\x10\x05\"@\n" +
+	"\x04mode\x18\x03 \x01(\x0e2\x19.transport.PermissionModeR\x04mode\x12/\n" +
+	"\x06resume\x18\x05 \x03(\v2\x17.transport.FileProgressR\x06resumeJ\x04\b\x04\x10\x05\"@\n" +
 	"\vFileControl\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x18\n" +
-	"\aallowed\x18\x02 \x01(\bR\aallowed*C\n" +
+	"\aallowed\x18\x02 \x01(\bR\aallowed\"[\n" +
+	"\fFileProgress\x12\x17\n" +
+	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete*C\n" +
 	"\bProtocol\x12\x17\n" +
 	"\x13VERSION_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -1166,7 +1254,7 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\x1bPERMISSION_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PERMISSION_MODE_NONE\x10\x01\x12\x1b\n" +
 	"\x17PERMISSION_MODE_PARTIAL\x10\x02\x12\x17\n" +
-	"\x13PERMISSION_MODE_ALL\x10\x03*\xa8\x01\n" +
+	"\x13PERMISSION_MODE_ALL\x10\x03*\xc3\x01\n" +
 	"\n" +
 	"RootStatus\x12\x1b\n" +
 	"\x17ROOT_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
@@ -1174,7 +1262,8 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\x12ROOT_STATUS_FAILED\x10\x02\x12\x19\n" +
 	"\x15ROOT_STATUS_DISK_FULL\x10\x03\x12\x17\n" +
 	"\x13ROOT_STATUS_DAMAGED\x10\x04\x12\x1a\n" +
-	"\x16ROOT_STATUS_UNREADABLE\x10\x05B;Z9github.com/Maruf-Hasan1789/peerdrop/internal/transport/pbb\x06proto3"
+	"\x16ROOT_STATUS_UNREADABLE\x10\x05\x12\x19\n" +
+	"\x15ROOT_STATUS_CANCELLED\x10\x06B;Z9github.com/Maruf-Hasan1789/peerdrop/internal/transport/pbb\x06proto3"
 
 var (
 	file_internal_transport_pb_transfer_proto_rawDescOnce sync.Once
@@ -1189,24 +1278,25 @@ func file_internal_transport_pb_transfer_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_transport_pb_transfer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_internal_transport_pb_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_internal_transport_pb_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_internal_transport_pb_transfer_proto_goTypes = []any{
-	(Protocol)(0),       // 0: transport.Protocol
-	(MessageType)(0),    // 1: transport.MessageType
-	(ControlAction)(0),  // 2: transport.ControlAction
-	(RootEntryType)(0),  // 3: transport.RootEntryType
-	(PermissionMode)(0), // 4: transport.PermissionMode
-	(RootStatus)(0),     // 5: transport.RootStatus
-	(*Message)(nil),     // 6: transport.Message
-	(*Hello)(nil),       // 7: transport.Hello
-	(*Handshake)(nil),   // 8: transport.Handshake
-	(*RootEntry)(nil),   // 9: transport.RootEntry
-	(*FileMeta)(nil),    // 10: transport.FileMeta
-	(*Chunk)(nil),       // 11: transport.Chunk
-	(*FileDone)(nil),    // 12: transport.FileDone
-	(*RootResult)(nil),  // 13: transport.RootResult
-	(*Control)(nil),     // 14: transport.Control
-	(*FileControl)(nil), // 15: transport.FileControl
+	(Protocol)(0),        // 0: transport.Protocol
+	(MessageType)(0),     // 1: transport.MessageType
+	(ControlAction)(0),   // 2: transport.ControlAction
+	(RootEntryType)(0),   // 3: transport.RootEntryType
+	(PermissionMode)(0),  // 4: transport.PermissionMode
+	(RootStatus)(0),      // 5: transport.RootStatus
+	(*Message)(nil),      // 6: transport.Message
+	(*Hello)(nil),        // 7: transport.Hello
+	(*Handshake)(nil),    // 8: transport.Handshake
+	(*RootEntry)(nil),    // 9: transport.RootEntry
+	(*FileMeta)(nil),     // 10: transport.FileMeta
+	(*Chunk)(nil),        // 11: transport.Chunk
+	(*FileDone)(nil),     // 12: transport.FileDone
+	(*RootResult)(nil),   // 13: transport.RootResult
+	(*Control)(nil),      // 14: transport.Control
+	(*FileControl)(nil),  // 15: transport.FileControl
+	(*FileProgress)(nil), // 16: transport.FileProgress
 }
 var file_internal_transport_pb_transfer_proto_depIdxs = []int32{
 	1,  // 0: transport.Message.type:type_name -> transport.MessageType
@@ -1223,11 +1313,12 @@ var file_internal_transport_pb_transfer_proto_depIdxs = []int32{
 	2,  // 11: transport.Control.action:type_name -> transport.ControlAction
 	15, // 12: transport.Control.files:type_name -> transport.FileControl
 	4,  // 13: transport.Control.mode:type_name -> transport.PermissionMode
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	16, // 14: transport.Control.resume:type_name -> transport.FileProgress
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_internal_transport_pb_transfer_proto_init() }
@@ -1249,7 +1340,7 @@ func file_internal_transport_pb_transfer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_transport_pb_transfer_proto_rawDesc), len(file_internal_transport_pb_transfer_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

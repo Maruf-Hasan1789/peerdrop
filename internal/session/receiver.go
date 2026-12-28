@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,14 +23,15 @@ import (
 // the sender, and only then given its real name. The peer is told the
 // outcome of each root; one that fails does not affect the others.
 //
-// Messages are handled one at a time on the session's read loop, which owns
-// the state of each root and file. mu guards what other goroutines touch
-// too: the maps and each root's allowed flag. It is never held while calling
-// Events.
+// work is held while handling a message or cancelling, and guards the state
+// of each root and file. mu guards the maps and each root's allowed flag, for
+// answers from other goroutines; it is never held while calling Events.
 type receiver struct {
 	session      *PeerSession
 	downloadPath string
+	partials     *Partials // may be nil: then nothing can be resumed
 
+	work   sync.Mutex
 	mu     sync.Mutex
 	roots  map[string]*incomingRoot // by root ID
 	offers map[string][]string      // transfer ID -> root IDs, nil once answered
@@ -59,7 +61,8 @@ type incomingRoot struct {
 type incomingFile struct {
 	meta *pb.FileMeta
 
-	file *os.File
+	path string   // empty until the file exists
+	file *os.File // nil until the first data, also after resuming
 	hash hash.Hash
 	next int64 // offset of the next chunk
 	done bool
@@ -124,15 +127,11 @@ func (rcv *receiver) register(transferId string, offer *pb.Handshake) error {
 
 // allow accepts roots of an unanswered offer. IDs that are not part of that
 // offer are ignored.
-func (rcv *receiver) allow(transferId string, all bool, rootIds []string) {
+func (rcv *receiver) allow(transferId string, accepted []string) {
 	rcv.mu.Lock()
 	defer rcv.mu.Unlock()
-	accepted := make(map[string]bool, len(rootIds))
-	for _, id := range rootIds {
-		accepted[id] = true
-	}
 	for _, id := range rcv.offers[transferId] {
-		if root := rcv.roots[id]; root != nil && (all || accepted[id]) {
+		if root := rcv.roots[id]; root != nil && slices.Contains(accepted, id) {
 			root.allowed = true
 		}
 	}
@@ -172,6 +171,8 @@ func (root *incomingRoot) findFile(fileId string) (*incomingFile, error) {
 
 // handleChunk checks a chunk against the offer and writes it.
 func (rcv *receiver) handleChunk(msg *pb.Message, payload []byte) {
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
 	chunk := msg.GetChunk()
 	root, err := rcv.find(msg.GetId(), chunk.GetRootId())
 	if err != nil {
@@ -212,17 +213,25 @@ func (rcv *receiver) write(root *incomingRoot, f *incomingFile, data []byte) err
 	return nil
 }
 
-// open creates the temporary file for f if it does not exist yet.
+// open creates the temporary file for f, or opens it again when resuming.
 func (rcv *receiver) open(root *incomingRoot, f *incomingFile) error {
 	rcv.start(root)
 	if f.file != nil {
+		return nil
+	}
+	if f.path != "" {
+		file, err := os.OpenFile(f.path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			return diskError(err)
+		}
+		f.file = file
 		return nil
 	}
 	file, err := rcv.createFile(root, f.meta)
 	if err != nil {
 		return diskError(err)
 	}
-	f.file, f.hash = file, sha256.New()
+	f.file, f.path, f.hash = file, file.Name(), sha256.New()
 	return nil
 }
 
@@ -232,11 +241,17 @@ func (rcv *receiver) start(root *incomingRoot) {
 	}
 	root.started = true
 	root.reported = time.Now()
-	rcv.session.events.ReceiveStarted(rcv.session, root.item, root.entry.GetSize())
+	s := rcv.session
+	s.events.ReceiveStarted(s, root.item, root.entry.GetSize())
+	if root.received > 0 {
+		s.events.ReceiveProgress(s, root.item, root.received, root.entry.GetSize())
+	}
 }
 
 // handleDone verifies a complete file, and saves the root after its last one.
 func (rcv *receiver) handleDone(msg *pb.Message) {
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
 	done := msg.GetDone()
 	root, err := rcv.find(msg.GetId(), done.GetRootId())
 	if err != nil {
@@ -316,6 +331,8 @@ func (rcv *receiver) failRoot(root *incomingRoot, err error, tell bool) {
 
 // handleResult is the sender reporting that it cannot finish a root.
 func (rcv *receiver) handleResult(msg *pb.Message) {
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
 	result := msg.GetResult()
 	root, err := rcv.find(msg.GetId(), result.GetRootId())
 	if err != nil || root.failed || result.GetStatus() == pb.RootStatus_ROOT_STATUS_SAVED {
@@ -328,6 +345,8 @@ func (rcv *receiver) handleResult(msg *pb.Message) {
 // connectionLost fails every accepted root that is not finished. It runs on
 // the read loop, once no more messages are handled.
 func (rcv *receiver) connectionLost() {
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
 	rcv.mu.Lock()
 	var open []*incomingRoot
 	for _, root := range rcv.roots {
@@ -337,8 +356,57 @@ func (rcv *receiver) connectionLost() {
 	}
 	rcv.mu.Unlock()
 	for _, root := range open {
+		if rcv.partials != nil && root.received > 0 {
+			rcv.partials.keep(partialKey(rcv.session.peer.ID, root.entry), root.suspend())
+		}
 		rcv.failRoot(root, ErrConnectionLost, false)
 	}
+}
+
+// cancel stops receiving a root because the user asked to. It reports false
+// if the root is not being received.
+func (rcv *receiver) cancel(rootId string) bool {
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
+	rcv.mu.Lock()
+	root := rcv.roots[rootId]
+	active := root != nil && root.allowed && !root.saved && !root.failed
+	rcv.mu.Unlock()
+	if active {
+		rcv.failRoot(root, ErrCancelled, true)
+	}
+	return active
+}
+
+// resume continues accepted roots from what was kept of them, and returns
+// where the sender should continue. Call it before answering the offer.
+func (rcv *receiver) resume(rootIds []string) []*pb.FileProgress {
+	if rcv.partials == nil {
+		return nil
+	}
+	rcv.work.Lock()
+	defer rcv.work.Unlock()
+	var points []*pb.FileProgress
+	for _, id := range rootIds {
+		rcv.mu.Lock()
+		root := rcv.roots[id]
+		rcv.mu.Unlock()
+		if root == nil || !root.allowed {
+			continue
+		}
+		kept := rcv.partials.take(partialKey(rcv.session.peer.ID, root.entry))
+		if kept == nil {
+			continue
+		}
+		if !root.adopt(kept) {
+			slog.Info("cannot resume, starting again", "name", root.item.Name)
+			kept.discard()
+			continue
+		}
+		slog.Info("resuming", "name", root.item.Name, "received", root.received)
+		points = append(points, root.resumePoints()...)
+	}
+	return points
 }
 
 // createFile creates the temporary file for one file of a root. For a
@@ -407,17 +475,18 @@ func (rcv *receiver) stageFolder(root *incomingRoot) error {
 	return nil
 }
 
-// publish moves a complete stage to downloadPath/<name>, or the first free
-// "name (n)", and returns that path.
+// publish moves a complete stage to <name> in the same folder, or the first
+// free "name (n)", and returns that path.
 func (rcv *receiver) publish(root *incomingRoot) (string, error) {
 	name, err := SanitizeRootName(root.entry.GetName())
 	if err != nil {
 		return "", err
 	}
+	dir := filepath.Dir(root.stage)
 	if root.entry.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
-		return moveToUniqueDir(root.stage, rcv.downloadPath, name)
+		return moveToUniqueDir(root.stage, dir, name)
 	}
-	return moveToUniqueFile(root.stage, rcv.downloadPath, name)
+	return moveToUniqueFile(root.stage, dir, name)
 }
 
 // discard removes only the files and folders created for this root, newest
@@ -425,6 +494,9 @@ func (rcv *receiver) publish(root *incomingRoot) (string, error) {
 // anything else is left alone. Nothing is ever deleted by a name supplied by
 // the sender.
 func (root *incomingRoot) discard() {
+	if root == nil {
+		return
+	}
 	for _, f := range root.files {
 		if f.file != nil && !f.done {
 			_ = f.file.Close()

@@ -33,14 +33,19 @@ func describeRoot(path string) (*pb.RootEntry, error) {
 	}
 
 	root := &pb.RootEntry{Id: uuid.NewString(), Name: filepath.Base(path)}
-	add := func(rel string, size int64) {
-		root.Files = append(root.Files, &pb.FileMeta{Id: uuid.NewString(), Path: rel, Size: size})
-		root.Size += size
+	add := func(rel string, info os.FileInfo) {
+		root.Files = append(root.Files, &pb.FileMeta{
+			Id:       uuid.NewString(),
+			Path:     rel,
+			Size:     info.Size(),
+			Modified: info.ModTime().UnixMilli(),
+		})
+		root.Size += info.Size()
 	}
 
 	if !info.IsDir() {
 		root.Type = pb.RootEntryType_ROOT_ENTRY_TYPE_FILE
-		add(root.Name, info.Size())
+		add(root.Name, info)
 		return root, nil
 	}
 
@@ -53,7 +58,7 @@ func describeRoot(path string) (*pb.RootEntry, error) {
 		if err != nil {
 			return err
 		}
-		add(rel, info.Size())
+		add(rel, info)
 		return nil
 	})
 	if err != nil {

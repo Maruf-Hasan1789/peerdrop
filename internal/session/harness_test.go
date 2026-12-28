@@ -31,7 +31,8 @@ type testPeer struct {
 	mu       sync.Mutex
 	log      []string
 	changed  chan struct{}
-	failures map[string]error // why sending or receiving an item failed
+	failures map[string]error  // why sending or receiving an item failed
+	ids      map[string]string // item name -> ID
 
 	// accept decides which offered roots to take; nil takes everything.
 	accept func(name string) bool
@@ -107,41 +108,19 @@ func (p *testPeer) files() []string {
 
 // answer replies to an offer the way App.ReceiveFilePermission does.
 func (p *testPeer) answer(transferId string, roots []*pb.RootEntry) {
-	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK}
-	var allowed []string
 	p.mu.Lock()
-	if p.silent {
-		p.mu.Unlock()
-		return
-	}
+	silent := p.silent
+	var accepted []string
 	for _, r := range roots {
-		ok := p.accept == nil || p.accept(r.GetName())
-		if ok {
-			allowed = append(allowed, r.GetId())
+		if !silent && (p.accept == nil || p.accept(r.GetName())) {
+			accepted = append(accepted, r.GetId())
 		}
-		control.Files = append(control.Files, &pb.FileControl{FileId: r.GetId(), Allowed: ok})
 	}
 	p.mu.Unlock()
-
-	switch len(allowed) {
-	case 0:
-		control.Mode = pb.PermissionMode_PERMISSION_MODE_NONE
-	case len(roots):
-		control.Mode = pb.PermissionMode_PERMISSION_MODE_ALL
-		p.AllowRoots(transferId, true, nil)
-	default:
-		control.Mode = pb.PermissionMode_PERMISSION_MODE_PARTIAL
-		p.AllowRoots(transferId, false, allowed)
+	if !silent {
+		// On its own goroutine, as in the app, where the user answers later.
+		go func() { _ = p.Answer(transferId, roots, accepted) }()
 	}
-	// On its own goroutine, as in the app, where the user answers later.
-	go func() {
-		_ = p.Send(&pb.Message{
-			Version: int32(pb.Protocol_VERSION_V1),
-			Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
-			Id:      transferId,
-			Payload: &pb.Message_Control{Control: control},
-		}, nil)
-	}()
 }
 
 func (p *testPeer) failed(what, name string, err error) {
@@ -149,6 +128,20 @@ func (p *testPeer) failed(what, name string, err error) {
 	p.failures[name] = err
 	p.mu.Unlock()
 	p.record(what + " " + name)
+}
+
+func (p *testPeer) started(what string, i Item) {
+	p.mu.Lock()
+	p.ids[i.Name] = i.ID
+	p.mu.Unlock()
+	p.record(what + " " + i.Name)
+}
+
+// id returns the ID of an item that has started.
+func (p *testPeer) id(name string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ids[name]
 }
 
 // failure returns why an item failed.
@@ -167,9 +160,9 @@ type recorder struct {
 func (r recorder) FilesOffered(_ *PeerSession, transferId string, roots []*pb.RootEntry, _ int64) {
 	r.answer(transferId, roots)
 }
-func (r recorder) ReceiveStarted(_ *PeerSession, i Item, _ int64) { r.record("receiving " + i.Name) }
+func (r recorder) ReceiveStarted(_ *PeerSession, i Item, _ int64) { r.started("receiving", i) }
 func (r recorder) ReceiveCompleted(_ *PeerSession, i Item)        { r.record("received " + i.Name) }
-func (r recorder) SendStarted(_ *PeerSession, i Item)             { r.record("sending " + i.Name) }
+func (r recorder) SendStarted(_ *PeerSession, i Item)             { r.started("sending", i) }
 func (r recorder) SendCompleted(_ *PeerSession, i Item)           { r.record("sent " + i.Name) }
 func (r recorder) SendFailed(_ *PeerSession, i Item, err error)   { r.failed("failed", i.Name, err) }
 func (r recorder) SendDeclined(_ *PeerSession, transferId string, _ []*pb.RootEntry) {
@@ -208,7 +201,7 @@ func connectPeers(t *testing.T, wrap func(net.Conn) net.Conn) (*testPeer, *testP
 	side := func(conn net.Conn, self, other string) *testPeer {
 		p := &testPeer{
 			t: t, downloads: t.TempDir(),
-			changed: make(chan struct{}), failures: map[string]error{},
+			changed: make(chan struct{}), failures: map[string]error{}, ids: map[string]string{},
 		}
 		p.PeerSession = NewPeerSession(context.Background(),
 			tcp.NewTCPConnection(conn, discovery.Peer{ID: other, Name: other}, 0),

@@ -7,6 +7,7 @@ type Item struct {
 	TransferID string
 	ID         string
 	Name       string
+	Path       string // where it is on this device; only when sending
 }
 
 // Events is told what happens on a session. The app turns these into UI
@@ -14,16 +15,17 @@ type Item struct {
 // some of them.
 //
 // Offers, receive events, Error and Disconnected arrive on the session's
-// read loop, so they must not block it or call Stop (use Close). Send events
-// arrive on the goroutine sending that item.
+// read loop, so they must not block it or call Stop (use Close) or Cancel.
+// Send events arrive on the goroutine sending that item.
 type Events interface {
-	// FilesOffered asks for a decision: call AllowRoots, then reply.
+	// FilesOffered asks for a decision: call Answer.
 	FilesOffered(s *PeerSession, transferId string, roots []*pb.RootEntry, totalSize int64)
 	ReceiveStarted(s *PeerSession, item Item, total int64)
 	ReceiveProgress(s *PeerSession, item Item, received, total int64)
 	// ReceiveCompleted means the item is verified and has its real name.
 	ReceiveCompleted(s *PeerSession, item Item)
-	// ReceiveFailed means everything received of the item was removed.
+	// ReceiveFailed means the item was removed, or kept for a while if the
+	// connection was lost.
 	ReceiveFailed(s *PeerSession, item Item, err error)
 
 	SendStarted(s *PeerSession, item Item)

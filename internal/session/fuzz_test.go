@@ -121,6 +121,10 @@ func FuzzMessages(f *testing.F) {
 
 type acceptAll struct{ NopEvents }
 
-func (acceptAll) FilesOffered(s *PeerSession, transferId string, _ []*pb.RootEntry, _ int64) {
-	s.AllowRoots(transferId, true, nil)
+func (acceptAll) FilesOffered(s *PeerSession, transferId string, roots []*pb.RootEntry, _ int64) {
+	var ids []string
+	for _, r := range roots {
+		ids = append(ids, r.GetId())
+	}
+	_ = s.Answer(transferId, roots, ids)
 }
