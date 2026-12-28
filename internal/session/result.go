@@ -21,6 +21,10 @@ var (
 	ErrConnectionLost = errors.New("connection lost")
 	// ErrUnreadable: the sending device cannot read a file.
 	ErrUnreadable = errors.New("file cannot be read")
+	// ErrCancelled: the user of this device cancelled.
+	ErrCancelled = errors.New("cancelled")
+	// ErrPeerCancelled: the user of the other device cancelled.
+	ErrPeerCancelled = errors.New("cancelled by the other device")
 	// ErrPeerFailed: the other device could not finish, without saying why.
 	ErrPeerFailed = errors.New("the other device reported a problem")
 )
@@ -34,10 +38,17 @@ func statusError(status pb.RootStatus) error {
 		return ErrDamaged
 	case pb.RootStatus_ROOT_STATUS_UNREADABLE:
 		return ErrUnreadable
+	case pb.RootStatus_ROOT_STATUS_CANCELLED:
+		return ErrPeerCancelled
 	default:
 		return ErrPeerFailed
 	}
 }
+
+// peerError is a failure the peer reported, so it need not be told.
+type peerError struct{ error }
+
+func (e peerError) Unwrap() error { return e.error }
 
 // errorStatus is what to tell the peer about a failure on this side.
 func errorStatus(err error) pb.RootStatus {
@@ -48,6 +59,8 @@ func errorStatus(err error) pb.RootStatus {
 		return pb.RootStatus_ROOT_STATUS_DAMAGED
 	case errors.Is(err, ErrFileChanged), errors.Is(err, ErrUnreadable):
 		return pb.RootStatus_ROOT_STATUS_UNREADABLE
+	case errors.Is(err, ErrCancelled):
+		return pb.RootStatus_ROOT_STATUS_CANCELLED
 	default:
 		return pb.RootStatus_ROOT_STATUS_FAILED
 	}

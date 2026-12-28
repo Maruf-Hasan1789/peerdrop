@@ -86,6 +86,7 @@ message FileMeta {
   string id = 1;
   string path = 2;
   int64 size = 3;
+  int64 modified = 5; // milliseconds since 1970
 }
 
 // Part of a file, with the bytes as payload. The chunks of a file are sent in
@@ -118,6 +119,8 @@ enum RootStatus {
   ROOT_STATUS_DAMAGED = 4;
   // The sender cannot read a file, or it changed while being sent.
   ROOT_STATUS_UNREADABLE = 5;
+  // The user cancelled it.
+  ROOT_STATUS_CANCELLED = 6;
 }
 
 // The end of one root. The receiver sends it once per accepted root; the
@@ -134,9 +137,18 @@ message Control {
   ControlAction action = 1;
   repeated FileControl files = 2;
   PermissionMode mode = 3;
+  // What the receiver still has of accepted files from an interrupted
+  // transfer. Files that are not listed start from the beginning.
+  repeated FileProgress resume = 5;
 }
 
 message FileControl {
   string file_id = 1;
   bool allowed = 2;
+}
+
+message FileProgress {
+  string file_id = 1;
+  int64 offset = 2; // continue here
+  bool complete = 3; // already verified: skip it, with its FileDone
 }

@@ -390,34 +390,21 @@ func (a *App) requestGone(transferId string, request pendingPermission, reason s
 }
 
 func (a *App) answerRequest(transferId string, request pendingPermission, permResp FileReceivePermissionResponse) {
-	control := &pb.Control{Action: pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK, Mode: permResp.Mode}
 	peer := request.session.GetPeerInfo()
 	var accepted []string
 	for _, r := range request.roots {
-		allowed := permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL ||
-			permResp.Mode == pb.PermissionMode_PERMISSION_MODE_PARTIAL && permResp.Files[r.GetId()]
-		control.Files = append(control.Files, &pb.FileControl{FileId: r.GetId(), Allowed: allowed})
-		if allowed {
+		if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL ||
+			permResp.Mode == pb.PermissionMode_PERMISSION_MODE_PARTIAL && permResp.Files[r.GetId()] {
 			accepted = append(accepted, r.GetId())
 		} else {
 			a.record(peer, transferId, r.GetName(), directionReceived, statusDeclined)
 		}
 	}
-
-	// Let the session accept chunks only for what the user allowed, before
-	// the sender is told it may start.
-	request.session.AllowRoots(transferId, false, accepted)
-	err := request.session.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V2),
-		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
-		Id:      transferId,
-		Payload: &pb.Message_Control{Control: control},
-	}, nil)
-	if err != nil {
+	if err := request.session.Answer(transferId, request.roots, accepted); err != nil {
 		slog.Error("cannot answer file request", "transferId", transferId, "err", err)
 		return
 	}
-	slog.Debug("answered file request", "transferId", transferId, "mode", control.Mode)
+	slog.Debug("answered file request", "transferId", transferId, "accepted", len(accepted))
 }
 
 func (a *App) DisconnectPeer(peerId string) {

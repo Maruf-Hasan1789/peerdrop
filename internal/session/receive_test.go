@@ -137,7 +137,7 @@ func TestDeclinedRootIsNeverWritten(t *testing.T) {
 	dl := t.TempDir()
 	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
-	p.AllowRoots("t1", false, nil) // user unticked everything
+	p.receiver.allow("t1", nil) // user unticked everything
 
 	p.receiver.handleChunk(chunkMsg(0), make([]byte, testChunk))
 
@@ -155,7 +155,7 @@ func acceptedSession(t *testing.T) (*PeerSession, *fakeConn, *outcome, string) {
 	dl := t.TempDir()
 	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
-	p.AllowRoots("t1", true, nil)
+	p.receiver.allow("t1", []string{"root-1", "root-2"})
 	o := &outcome{}
 	p.events = o
 	return p, conn, o, dl
@@ -290,7 +290,7 @@ func TestReusedRootIdIsRefused(t *testing.T) {
 	dl := t.TempDir()
 	p, conn := newReceiveSession(t, dl)
 	offer(p, validOffer())
-	p.AllowRoots("t1", true, nil)
+	p.receiver.allow("t1", []string{"root-1", "root-2"})
 
 	second := validOffer()
 	second.Roots[0].Name = "sneaky.txt"
@@ -316,14 +316,14 @@ func TestReusedTransferIdIsRefused(t *testing.T) {
 		p, conn := newReceiveSession(t, dl)
 		offer(p, validOffer())
 		if answered {
-			p.AllowRoots("t1", true, nil)
+			p.receiver.allow("t1", []string{"root-1", "root-2"})
 		}
 		second := validOffer()
 		second.Roots[0].Id = "root-2"
 		if offer(p, second) {
 			t.Errorf("answered=%v: the second offer was shown", answered)
 		}
-		p.AllowRoots("t1", true, nil)
+		p.receiver.allow("t1", []string{"root-1", "root-2"})
 
 		data := make([]byte, testChunk)
 		msg := chunkMsg(0)
