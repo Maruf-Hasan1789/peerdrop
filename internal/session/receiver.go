@@ -1,10 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,10 +18,14 @@ import (
 
 // receiver saves what the peer sends, but only roots the user accepted.
 //
+// A root is received under a temporary name, checked against the hashes from
+// the sender, and only then given its real name. The peer is told the
+// outcome of each root; one that fails does not affect the others.
+//
 // Messages are handled one at a time on the session's read loop, which owns
 // the state of each root and file. mu guards what other goroutines touch
-// too: the maps, and each root's allowed flag and list of created paths. It
-// is never held while calling Events.
+// too: the maps and each root's allowed flag. It is never held while calling
+// Events.
 type receiver struct {
 	session      *PeerSession
 	downloadPath string
@@ -30,17 +35,21 @@ type receiver struct {
 	offers map[string][]string      // transfer ID -> root IDs, nil once answered
 }
 
-// incomingRoot is an offered file or folder.
+// incomingRoot is an offered file or folder. Finished ones stay registered,
+// so their IDs cannot be offered again.
 type incomingRoot struct {
 	item    Item
 	entry   *pb.RootEntry
 	files   map[string]*incomingFile // by file ID
 	allowed bool                     // the user accepted it
 
-	dir      string // where a folder root is being saved
-	started  bool
+	stage    string // temporary file or folder, once there is one
+	missing  int    // files not verified yet
 	received int64
+	started  bool
 	reported time.Time // when progress was last reported
+	saved    bool
+	failed   bool
 
 	// created lists every file and folder made for this root, in order, so
 	// a failed transfer removes exactly those.
@@ -48,18 +57,29 @@ type incomingRoot struct {
 }
 
 type incomingFile struct {
-	meta        *pb.FileMeta
-	chunkSize   int
-	totalChunks int64
+	meta *pb.FileMeta
 
-	file     *os.File
-	path     string
-	seen     map[int32]bool // chunks already written
-	finished bool
+	file *os.File
+	hash hash.Hash
+	next int64 // offset of the next chunk
+	done bool
 }
 
 func newReceiver(s *PeerSession) *receiver {
 	return &receiver{session: s, roots: make(map[string]*incomingRoot), offers: make(map[string][]string)}
+}
+
+func newIncomingRoot(transferId string, r *pb.RootEntry) *incomingRoot {
+	root := &incomingRoot{
+		item:    itemOf(transferId, r),
+		entry:   r,
+		files:   make(map[string]*incomingFile, len(r.GetFiles())),
+		missing: len(r.GetFiles()),
+	}
+	for _, meta := range r.GetFiles() {
+		root.files[meta.GetId()] = &incomingFile{meta: meta}
+	}
+	return root
 }
 
 // handleOffer registers an offer and asks the user about it.
@@ -95,22 +115,8 @@ func (rcv *receiver) register(transferId string, offer *pb.Handshake) error {
 			return protocolErrorf("offer reuses root id %q", r.GetId())
 		}
 	}
-	chunkSize := int64(offer.GetChunkSize())
 	for _, r := range offer.GetRoots() {
-		root := &incomingRoot{
-			item:  itemOf(transferId, r),
-			entry: r,
-			files: make(map[string]*incomingFile, len(r.GetFiles())),
-		}
-		for _, meta := range r.GetFiles() {
-			root.files[meta.GetId()] = &incomingFile{
-				meta:        meta,
-				chunkSize:   int(chunkSize),
-				totalChunks: (meta.GetSize() + chunkSize - 1) / chunkSize,
-				seen:        make(map[int32]bool),
-			}
-		}
-		rcv.roots[r.GetId()] = root
+		rcv.roots[r.GetId()] = newIncomingRoot(transferId, r)
 		rcv.offers[transferId] = append(rcv.offers[transferId], r.GetId())
 	}
 	return nil
@@ -135,179 +141,301 @@ func (rcv *receiver) allow(transferId string, all bool, rootIds []string) {
 	}
 }
 
-// find returns the root and file a chunk belongs to, if it was offered in
-// that transfer and accepted.
-func (rcv *receiver) find(transferId string, chunk *pb.Chunk) (*incomingRoot, *incomingFile, error) {
+// find returns an accepted root offered in this transfer.
+func (rcv *receiver) find(transferId, rootId string) (*incomingRoot, error) {
 	rcv.mu.Lock()
 	defer rcv.mu.Unlock()
-	root := rcv.roots[chunk.GetRootId()]
-	if root == nil || root.item.TransferID != transferId || root.files[chunk.GetFileId()] == nil {
-		return nil, nil, protocolErrorf("chunk for file %q that was not offered", chunk.GetFileId())
+	root := rcv.roots[rootId]
+	if root == nil || root.item.TransferID != transferId {
+		return nil, protocolErrorf("data for %q, which was not offered", rootId)
 	}
-	f := root.files[chunk.GetFileId()]
 	if !root.allowed {
-		return nil, nil, protocolErrorf("chunk for %q before it was accepted", f.meta.GetPath())
+		return nil, protocolErrorf("data for %q before it was accepted", root.item.Name)
 	}
-	return root, f, nil
+	if root.saved {
+		return nil, protocolErrorf("data for %q after it was finished", root.item.Name)
+	}
+	return root, nil
 }
 
+// findFile returns the unfinished file that a message is about.
+func (root *incomingRoot) findFile(fileId string) (*incomingFile, error) {
+	f := root.files[fileId]
+	if f == nil {
+		return nil, protocolErrorf("data for file %q, which was not offered", fileId)
+	}
+	if f.done {
+		return nil, protocolErrorf("data for %q after its end", f.meta.GetPath())
+	}
+	return f, nil
+}
+
+// handleChunk checks a chunk against the offer and writes it.
 func (rcv *receiver) handleChunk(msg *pb.Message, payload []byte) {
-	if err := rcv.saveChunk(msg.GetId(), msg.GetChunk(), payload); err != nil {
-		// Closing the connection fails the transfer on both sides instead
-		// of leaving it stuck.
+	chunk := msg.GetChunk()
+	root, err := rcv.find(msg.GetId(), chunk.GetRootId())
+	if err != nil {
 		rcv.session.fail(err)
+		return
+	}
+	if root.failed {
+		return // sent before the peer heard that it failed
+	}
+	f, err := root.findFile(chunk.GetFileId())
+	if err == nil {
+		err = f.validateChunk(chunk, len(payload))
+	}
+	if err != nil {
+		rcv.session.fail(err)
+		return
+	}
+	if err := rcv.write(root, f, payload); err != nil {
+		rcv.failRoot(root, err, true)
 	}
 }
 
-// saveChunk checks a chunk against the offer and writes it.
-func (rcv *receiver) saveChunk(transferId string, chunk *pb.Chunk, payload []byte) error {
-	s := rcv.session
-	root, f, err := rcv.find(transferId, chunk)
-	if err != nil {
+func (rcv *receiver) write(root *incomingRoot, f *incomingFile, data []byte) error {
+	if err := rcv.open(root, f); err != nil {
 		return err
 	}
-	if err := f.validateChunk(chunk, len(payload)); err != nil {
-		return err
+	if _, err := f.file.Write(data); err != nil {
+		return diskError(err)
 	}
-	if f.finished || f.seen[chunk.GetIndex()] {
-		return nil // duplicate: already written
-	}
-	// TCP already guarantees delivery, so a mismatch means a broken or
-	// hostile sender.
-	if sum := sha256.Sum256(payload); hex.EncodeToString(sum[:]) != chunk.GetChecksum() {
-		return protocolErrorf("checksum mismatch in chunk %d of %q", chunk.GetIndex(), f.meta.GetPath())
-	}
-
-	if f.file == nil {
-		if f.file, f.path, err = rcv.createFile(root, f.meta); err != nil {
-			return fmt.Errorf("cannot save %q from %q: %w", f.meta.GetPath(), root.item.Name, err)
-		}
-	}
-	if !root.started {
-		root.started = true
-		root.reported = time.Now()
-		s.events.ReceiveStarted(s, root.item, root.entry.GetSize())
-	}
-
-	if _, err := f.file.WriteAt(payload, chunk.GetOffset()); err != nil {
-		return fmt.Errorf("cannot write %q: %w", f.path, err)
-	}
-	f.seen[chunk.GetIndex()] = true
-	root.received += int64(len(payload))
+	f.hash.Write(data)
+	f.next += int64(len(data))
+	root.received += int64(len(data))
 	if time.Since(root.reported) >= progressInterval {
 		root.reported = time.Now()
+		s := rcv.session
 		s.events.ReceiveProgress(s, root.item, root.received, root.entry.GetSize())
-	}
-
-	if int64(len(f.seen)) < f.totalChunks {
-		return nil
-	}
-	if err := f.finish(); err != nil {
-		return fmt.Errorf("cannot finish %q: %w", f.path, err)
-	}
-	slog.Debug("file saved", "path", f.path)
-	if root.received == root.entry.GetSize() {
-		rcv.keep(root)
-		s.events.ReceiveCompleted(s, root.item)
 	}
 	return nil
 }
 
-// finish flushes and closes a completely received file. Its entry stays, so
-// a late duplicate chunk is ignored rather than treated as unknown.
-func (f *incomingFile) finish() error {
-	err := errors.Join(f.file.Sync(), f.file.Close())
-	f.finished = true
-	f.seen = nil
-	return err
-}
-
-// createFile creates the file an incoming chunk belongs to. A single-file
-// root is saved as downloadPath/<name>; a folder root as
-// downloadPath/<folder>/<path inside it>. Taken names get a " (n)" suffix.
-// It returns the open file and the path it was created at.
-func (rcv *receiver) createFile(root *incomingRoot, meta *pb.FileMeta) (*os.File, string, error) {
-	rootName, err := SanitizeRootName(root.entry.GetName())
+// open creates the temporary file for f if it does not exist yet.
+func (rcv *receiver) open(root *incomingRoot, f *incomingFile) error {
+	rcv.start(root)
+	if f.file != nil {
+		return nil
+	}
+	file, err := rcv.createFile(root, f.meta)
 	if err != nil {
-		return nil, "", err
+		return diskError(err)
 	}
-	if err := os.MkdirAll(rcv.downloadPath, 0755); err != nil {
-		return nil, "", err
-	}
-
-	dir, name := rcv.downloadPath, rootName
-	if root.entry.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
-		rel, err := SanitizeRelPath(meta.GetPath())
-		if err != nil {
-			return nil, "", err
-		}
-		if root.dir == "" {
-			if root.dir, err = createUniqueDir(rcv.downloadPath, rootName); err != nil {
-				return nil, "", err
-			}
-			rcv.track(root, root.dir)
-		}
-		full, err := SafeJoin(root.dir, rel)
-		if err != nil {
-			return nil, "", err
-		}
-		dirs, err := mkdirAllTracked(root.dir, filepath.Dir(full))
-		rcv.track(root, dirs...)
-		if err != nil {
-			return nil, "", err
-		}
-		dir, name = filepath.Dir(full), filepath.Base(full)
-	}
-
-	f, path, err := createUniqueFile(dir, name)
-	if err != nil {
-		return nil, "", err
-	}
-	rcv.track(root, path)
-	return f, path, nil
+	f.file, f.hash = file, sha256.New()
+	return nil
 }
 
-func (rcv *receiver) track(root *incomingRoot, paths ...string) {
-	rcv.mu.Lock()
-	defer rcv.mu.Unlock()
-	root.created = append(root.created, paths...)
-}
-
-// keep marks a root as finished, so its files are never removed later.
-func (rcv *receiver) keep(root *incomingRoot) {
-	rcv.mu.Lock()
-	defer rcv.mu.Unlock()
-	root.created = nil
-}
-
-// discard abandons an incoming root: it closes its open files and removes
-// only the files and folders created for it, newest first. Folders are
-// removed with os.Remove, so a folder that now contains anything else is
-// left alone. Nothing is ever deleted by a name supplied by the sender.
-func (rcv *receiver) discard(rootId string) {
-	rcv.mu.Lock()
-	root := rcv.roots[rootId]
-	if root == nil {
-		rcv.mu.Unlock()
+func (rcv *receiver) start(root *incomingRoot) {
+	if root.started {
 		return
 	}
-	// The entry stays, so its ID cannot be offered again, but takes no more
-	// chunks.
-	root.allowed = false
-	created := root.created
-	root.created = nil
-	rcv.mu.Unlock()
+	root.started = true
+	root.reported = time.Now()
+	rcv.session.events.ReceiveStarted(rcv.session, root.item, root.entry.GetSize())
+}
 
+// handleDone verifies a complete file, and saves the root after its last one.
+func (rcv *receiver) handleDone(msg *pb.Message) {
+	done := msg.GetDone()
+	root, err := rcv.find(msg.GetId(), done.GetRootId())
+	if err != nil {
+		rcv.session.fail(err)
+		return
+	}
+	if root.failed {
+		return
+	}
+	if len(root.files) == 0 && done.GetFileId() == "" {
+		rcv.start(root)
+		if err := rcv.stageFolder(root); err != nil {
+			rcv.failRoot(root, diskError(err), true)
+			return
+		}
+	} else {
+		f, err := root.findFile(done.GetFileId())
+		if err == nil && f.next != f.meta.GetSize() {
+			err = protocolErrorf("%q ended at %d of %d bytes", f.meta.GetPath(), f.next, f.meta.GetSize())
+		}
+		if err != nil {
+			rcv.session.fail(err)
+			return
+		}
+		if err := rcv.verify(root, f, done.GetSha256()); err != nil {
+			rcv.failRoot(root, err, true)
+			return
+		}
+	}
+	if root.missing == 0 {
+		rcv.save(root)
+	}
+}
+
+// verify flushes a file to disk and compares its hash.
+func (rcv *receiver) verify(root *incomingRoot, f *incomingFile, sum []byte) error {
+	if err := rcv.open(root, f); err != nil { // an empty file has no chunks
+		return err
+	}
+	f.done = true
+	if err := errors.Join(f.file.Sync(), f.file.Close()); err != nil {
+		return diskError(err)
+	}
+	if !bytes.Equal(f.hash.Sum(nil), sum) {
+		return fmt.Errorf("%q: %w", f.meta.GetPath(), ErrDamaged)
+	}
+	root.missing--
+	return nil
+}
+
+// save gives a complete root its real name and tells the peer.
+func (rcv *receiver) save(root *incomingRoot) {
+	path, err := rcv.publish(root)
+	if err != nil {
+		rcv.failRoot(root, diskError(err), true)
+		return
+	}
+	root.saved = true
+	root.created = nil // from now on it belongs to the user
+	slog.Debug("saved", "path", path)
+	s := rcv.session
+	s.sendResult(root.item, pb.RootStatus_ROOT_STATUS_SAVED)
+	s.events.ReceiveCompleted(s, root.item)
+}
+
+// failRoot gives up on a root and removes what was received of it. tell says
+// whether the peer needs to know.
+func (rcv *receiver) failRoot(root *incomingRoot, err error, tell bool) {
+	root.failed = true
+	root.discard()
+	s := rcv.session
+	if tell {
+		s.sendResult(root.item, errorStatus(err))
+	}
+	s.events.ReceiveFailed(s, root.item, err)
+}
+
+// handleResult is the sender reporting that it cannot finish a root.
+func (rcv *receiver) handleResult(msg *pb.Message) {
+	result := msg.GetResult()
+	root, err := rcv.find(msg.GetId(), result.GetRootId())
+	if err != nil || root.failed || result.GetStatus() == pb.RootStatus_ROOT_STATUS_SAVED {
+		slog.Debug("ignoring result", "rootId", result.GetRootId(), "status", result.GetStatus())
+		return
+	}
+	rcv.failRoot(root, statusError(result.GetStatus()), false)
+}
+
+// connectionLost fails every accepted root that is not finished. It runs on
+// the read loop, once no more messages are handled.
+func (rcv *receiver) connectionLost() {
+	rcv.mu.Lock()
+	var open []*incomingRoot
+	for _, root := range rcv.roots {
+		if root.allowed && !root.saved && !root.failed {
+			open = append(open, root)
+		}
+	}
+	rcv.mu.Unlock()
+	for _, root := range open {
+		rcv.failRoot(root, ErrConnectionLost, false)
+	}
+}
+
+// createFile creates the temporary file for one file of a root. For a
+// single-file root that is the root's stage; the files of a folder are
+// created inside its stage, under their own names.
+func (rcv *receiver) createFile(root *incomingRoot, meta *pb.FileMeta) (*os.File, error) {
+	if root.entry.GetType() != pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
+		name, err := SanitizeRootName(root.entry.GetName())
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(rcv.downloadPath, 0755); err != nil {
+			return nil, err
+		}
+		f, path, err := createUniqueFile(rcv.downloadPath, stageName(name))
+		if err != nil {
+			return nil, err
+		}
+		root.stage = path
+		root.created = append(root.created, path)
+		return f, nil
+	}
+
+	rel, err := SanitizeRelPath(meta.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	if err := rcv.stageFolder(root); err != nil {
+		return nil, err
+	}
+	full, err := SafeJoin(root.stage, rel)
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := mkdirAllTracked(root.stage, filepath.Dir(full))
+	root.created = append(root.created, dirs...)
+	if err != nil {
+		return nil, err
+	}
+	f, path, err := createUniqueFile(filepath.Dir(full), filepath.Base(full))
+	if err != nil {
+		return nil, err
+	}
+	root.created = append(root.created, path)
+	return f, nil
+}
+
+// stageFolder creates the temporary folder of a folder root.
+func (rcv *receiver) stageFolder(root *incomingRoot) error {
+	if root.stage != "" {
+		return nil
+	}
+	name, err := SanitizeRootName(root.entry.GetName())
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(rcv.downloadPath, 0755); err != nil {
+		return err
+	}
+	path, err := createUniqueDir(rcv.downloadPath, stageName(name))
+	if err != nil {
+		return err
+	}
+	root.stage = path
+	root.created = append(root.created, path)
+	return nil
+}
+
+// publish moves a complete stage to downloadPath/<name>, or the first free
+// "name (n)", and returns that path.
+func (rcv *receiver) publish(root *incomingRoot) (string, error) {
+	name, err := SanitizeRootName(root.entry.GetName())
+	if err != nil {
+		return "", err
+	}
+	if root.entry.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
+		return moveToUniqueDir(root.stage, rcv.downloadPath, name)
+	}
+	return moveToUniqueFile(root.stage, rcv.downloadPath, name)
+}
+
+// discard removes only the files and folders created for this root, newest
+// first. Folders are removed with os.Remove, so a folder that now contains
+// anything else is left alone. Nothing is ever deleted by a name supplied by
+// the sender.
+func (root *incomingRoot) discard() {
 	for _, f := range root.files {
-		if f.file != nil && !f.finished {
+		if f.file != nil && !f.done {
 			_ = f.file.Close()
 		}
 	}
-	for i := len(created) - 1; i >= 0; i-- {
-		if err := os.Remove(created[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("cannot remove partial download", "path", created[i], "err", err)
+	for i := len(root.created) - 1; i >= 0; i-- {
+		if err := os.Remove(root.created[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("cannot remove partial download", "path", root.created[i], "err", err)
 		}
 	}
+	root.created = nil
 }
 
 // mkdirAllTracked creates dir and any missing parents below base, returning

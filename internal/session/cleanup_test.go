@@ -4,90 +4,53 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 )
 
 func TestDiscardRemovesOnlyWhatTransferCreated(t *testing.T) {
 	dl := t.TempDir()
-	// The user's own files that share names with the incoming transfer.
-	mine := filepath.Join(dl, "report.pdf")
-	os.WriteFile(mine, []byte("mine"), 0644)
-	os.MkdirAll(filepath.Join(dl, "Photos", "keep"), 0755)
-	os.WriteFile(filepath.Join(dl, "Photos", "keep", "old.jpg"), []byte("mine"), 0644)
+	// The user's own files, including ones that look like temporary files.
+	mine := []string{"report.pdf", "report.pdf.peerdrop-part", "Photos/keep/old.jpg", "Photos.peerdrop-part/x.jpg"}
+	for _, m := range mine {
+		path := filepath.Join(dl, filepath.FromSlash(m))
+		os.MkdirAll(filepath.Dir(path), 0755)
+		os.WriteFile(path, []byte("mine"), 0644)
+	}
 
 	p := newTestReceiver(t, dl)
-	file := fileRoot("report.pdf")
-	folder := dirRoot("Photos")
-
-	for _, c := range []struct {
-		root *pb.RootEntry
-		path string
-	}{
-		{file, "report.pdf"},
-		{folder, "a.jpg"},
-		{folder, "trip/day1/b.jpg"},
-	} {
-		f, _, err := p.create(c.root, c.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
+	file, err := p.create(fileRoot("report.pdf"), "report.pdf")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	p.discard(file.Id)
-	p.discard(folder.Id)
-
-	for _, gone := range []string{"report (1).pdf", "Photos (1)"} {
-		if _, err := os.Stat(filepath.Join(dl, gone)); !os.IsNotExist(err) {
-			t.Errorf("%s was not removed", gone)
-		}
+	folder, err := p.create(dirRoot("Photos"), "a.jpg", "trip/day1/b.jpg")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, kept := range []string{"report.pdf", "Photos/keep/old.jpg"} {
-		if _, err := os.Stat(filepath.Join(dl, kept)); err != nil {
-			t.Errorf("user's %s was removed: %v", kept, err)
+	file.discard()
+	folder.discard()
+
+	if got := listDir(t, dl); len(got) != 4 {
+		t.Errorf("downloads contain %q, want only the user's 4", got)
+	}
+	for _, m := range mine {
+		if data, _ := os.ReadFile(filepath.Join(dl, filepath.FromSlash(m))); string(data) != "mine" {
+			t.Errorf("user's %s was changed or removed", m)
 		}
 	}
 }
 
 func TestDiscardKeepsFolderUserAddedTo(t *testing.T) {
 	dl := t.TempDir()
-	p := newTestReceiver(t, dl)
-	folder := dirRoot("Shared")
-	f, _, err := p.create(folder, "a.txt")
+	root, err := newTestReceiver(t, dl).create(dirRoot("Shared"), "a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
-
-	userFile := filepath.Join(dl, "Shared", "notes.txt")
+	userFile := filepath.Join(root.stage, "notes.txt")
 	os.WriteFile(userFile, []byte("mine"), 0644)
 
-	p.discard(folder.Id)
+	root.discard()
 
-	if _, err := os.Stat(userFile); err != nil {
-		t.Errorf("user's file inside the folder was removed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dl, "Shared", "a.txt")); !os.IsNotExist(err) {
-		t.Errorf("transferred file was not removed")
-	}
-}
-
-func TestCompletedRootIsNeverDiscarded(t *testing.T) {
-	dl := t.TempDir()
-	p := newTestReceiver(t, dl)
-	root := fileRoot("done.txt")
-	f, path, err := p.create(root, "done.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-
-	p.keep(p.roots[root.Id])
-	p.discard(root.Id)
-
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("completed file was removed: %v", err)
+	if got := listDir(t, root.stage); len(got) != 1 || got[0] != "notes.txt" {
+		t.Errorf("folder contains %q, want only the user's notes.txt", got)
 	}
 }
 

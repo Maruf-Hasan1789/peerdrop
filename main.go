@@ -10,7 +10,6 @@ import (
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/app"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transfer"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -56,7 +55,7 @@ func main() {
 
 	d := discovery.New(discovery.GetSelfPeer(port))
 	d.SetUserName(settings.UserName)
-	wailsApp := app.NewApp(d, transfer.NewRegistry())
+	wailsApp := app.NewApp(d)
 	d.AddObserver(wailsApp)
 	d.InUse = wailsApp.HasSession
 	listener.OnIncompatible = wailsApp.OnIncompatiblePeer

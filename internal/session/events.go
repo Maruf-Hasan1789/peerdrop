@@ -21,10 +21,14 @@ type Events interface {
 	FilesOffered(s *PeerSession, transferId string, roots []*pb.RootEntry, totalSize int64)
 	ReceiveStarted(s *PeerSession, item Item, total int64)
 	ReceiveProgress(s *PeerSession, item Item, received, total int64)
+	// ReceiveCompleted means the item is verified and has its real name.
 	ReceiveCompleted(s *PeerSession, item Item)
+	// ReceiveFailed means everything received of the item was removed.
+	ReceiveFailed(s *PeerSession, item Item, err error)
 
 	SendStarted(s *PeerSession, item Item)
 	SendProgress(s *PeerSession, item Item, sent, total int64)
+	// SendCompleted means the receiver has verified and saved the item.
 	SendCompleted(s *PeerSession, item Item)
 	SendFailed(s *PeerSession, item Item, err error)
 	// SendDeclined means the receiver refused the whole transfer.
@@ -44,6 +48,7 @@ func (NopEvents) FilesOffered(*PeerSession, string, []*pb.RootEntry, int64) {}
 func (NopEvents) ReceiveStarted(*PeerSession, Item, int64)                  {}
 func (NopEvents) ReceiveProgress(*PeerSession, Item, int64, int64)          {}
 func (NopEvents) ReceiveCompleted(*PeerSession, Item)                       {}
+func (NopEvents) ReceiveFailed(*PeerSession, Item, error)                   {}
 func (NopEvents) SendStarted(*PeerSession, Item)                            {}
 func (NopEvents) SendProgress(*PeerSession, Item, int64, int64)             {}
 func (NopEvents) SendCompleted(*PeerSession, Item)                          {}

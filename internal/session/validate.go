@@ -98,24 +98,16 @@ func validateHandshake(h *pb.Handshake) error {
 	return nil
 }
 
-// validateChunk checks that a chunk lands exactly where the handshake said
-// chunk number index of this file must go, with the expected length.
+// validateChunk checks that a chunk continues the file where the last one
+// ended and stays within its announced size.
 func (f *incomingFile) validateChunk(c *pb.Chunk, payloadLen int) error {
-	idx := int64(c.GetIndex())
-	if idx < 0 || idx >= f.totalChunks {
-		return protocolErrorf("chunk %d of %q outside 0..%d", idx, f.meta.GetPath(), f.totalChunks-1)
-	}
-	offset := idx * int64(f.chunkSize)
-	if c.GetOffset() != offset {
-		return protocolErrorf("chunk %d of %q at offset %d, want %d", idx, f.meta.GetPath(), c.GetOffset(), offset)
-	}
-	want := f.meta.GetSize() - offset
-	if want > int64(f.chunkSize) {
-		want = int64(f.chunkSize)
-	}
-	if int64(payloadLen) != want || c.GetSize() != want {
-		return protocolErrorf("chunk %d of %q has %d bytes (declared %d), want %d",
-			idx, f.meta.GetPath(), payloadLen, c.GetSize(), want)
+	switch {
+	case c.GetOffset() != f.next:
+		return protocolErrorf("chunk of %q at offset %d, want %d", f.meta.GetPath(), c.GetOffset(), f.next)
+	case payloadLen == 0:
+		return protocolErrorf("empty chunk of %q", f.meta.GetPath())
+	case int64(payloadLen) > f.meta.GetSize()-f.next:
+		return protocolErrorf("chunk of %q goes past its size of %d", f.meta.GetPath(), f.meta.GetSize())
 	}
 	return nil
 }

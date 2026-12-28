@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net"
@@ -9,7 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 )
 
 func randomBytes(seed int64, size int) []byte {
@@ -194,7 +194,7 @@ func TestDisconnectMidTransferCleansUp(t *testing.T) {
 	send(t, sender, "t1", src, "done.txt")
 	receiver.waitFor("received done.txt")
 	send(t, sender, "t2", src, "video.bin", "Album")
-	receiver.waitFor("receiving video.bin", "receiving Album", "disconnected")
+	receiver.waitFor("receiving video.bin", "receiving Album", "lost video.bin", "lost Album", "disconnected")
 	sender.waitFor("failed video.bin", "failed Album", "disconnected")
 
 	// Only the finished file and the user's own file are left.
@@ -215,13 +215,116 @@ func TestFolderIsReportedOnce(t *testing.T) {
 	start(sender, receiver)
 
 	send(t, sender, "t1", src, "Mix")
-	receiver.waitFor("received Mix")
 	sender.waitFor("sent Mix")
-	send(t, sender, "t2", src, "Mix") // by the time this arrives, the first has settled
-	receiver.waitFor("receiving Mix")
+	if n, m := sender.count("sent Mix"), receiver.count("received Mix"); n != 1 || m != 1 {
+		t.Errorf("reported as sent %d and received %d times", n, m)
+	}
+}
 
-	time.Sleep(100 * time.Millisecond)
-	if n := sender.count("sent Mix"); n != 2 {
-		t.Errorf("2 sends were reported as sent %d times", n)
+func TestEmptyFilesAndFoldersArrive(t *testing.T) {
+	files := map[string][]byte{"empty.txt": nil, "Mix/empty.txt": nil, "Mix/full.txt": randomBytes(1, 100)}
+	src := writeFiles(t, files)
+	os.Mkdir(filepath.Join(src, "Nothing"), 0755)
+	sender, receiver := connectPeers(t, nil)
+	start(sender, receiver)
+
+	send(t, sender, "t1", src, "empty.txt", "Mix", "Nothing")
+	sender.waitFor("sent empty.txt", "sent Mix", "sent Nothing")
+	expectFiles(t, receiver, files, "Mix/", "Nothing/")
+}
+
+// flipConn damages one byte of the first large write.
+type flipConn struct {
+	net.Conn
+	once sync.Once
+}
+
+func (c *flipConn) Write(b []byte) (int, error) {
+	if len(b) > 100_000 {
+		c.once.Do(func() {
+			b = bytes.Clone(b)
+			b[len(b)/2] ^= 1
+		})
+	}
+	return c.Conn.Write(b)
+}
+
+func TestDamageOnTheWayFailsOnlyThatFile(t *testing.T) {
+	files := map[string][]byte{"big.bin": randomBytes(1, 1_000_000), "small.txt": randomBytes(2, 1_000)}
+	src := writeFiles(t, files)
+	sender, receiver := connectPeers(t, func(c net.Conn) net.Conn { return &flipConn{Conn: c} })
+	start(sender, receiver)
+
+	send(t, sender, "t1", src, "big.bin", "small.txt")
+	sender.waitFor("failed big.bin", "sent small.txt")
+	receiver.waitFor("lost big.bin", "received small.txt")
+	for _, p := range []*testPeer{sender, receiver} {
+		if err := p.failure("big.bin"); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: %v, want ErrDamaged", p.peer.Name, err)
+		}
+	}
+	expectFiles(t, receiver, map[string][]byte{"small.txt": files["small.txt"]})
+
+	// The connection still works, so trying again does too.
+	send(t, sender, "t2", src, "big.bin")
+	sender.waitFor("sent big.bin")
+	expectFiles(t, receiver, files)
+}
+
+func TestUnreadableFileFailsOnlyThatItem(t *testing.T) {
+	src := writeFiles(t, map[string][]byte{
+		"Docs/a.txt": randomBytes(1, 600_000), "Docs/b.txt": randomBytes(2, 10), "ok.txt": randomBytes(3, 10)})
+	sender, receiver := connectPeers(t, nil)
+	// It disappears between the offer and the answer.
+	receiver.accept = func(string) bool { os.Remove(filepath.Join(src, "Docs", "b.txt")); return true }
+	start(sender, receiver)
+
+	send(t, sender, "t1", src, "Docs", "ok.txt")
+	sender.waitFor("failed Docs", "sent ok.txt")
+	receiver.waitFor("lost Docs")
+	for _, p := range []*testPeer{sender, receiver} {
+		if err := p.failure("Docs"); !errors.Is(err, ErrUnreadable) {
+			t.Errorf("%s: %v, want ErrUnreadable", p.peer.Name, err)
+		}
+	}
+	expectFiles(t, receiver, map[string][]byte{"ok.txt": randomBytes(3, 10)})
+}
+
+func TestReceiverThatCannotSaveTellsTheSender(t *testing.T) {
+	src := writeFiles(t, map[string][]byte{"big.bin": randomBytes(1, 20<<20)})
+	sender, receiver := connectPeers(t, nil)
+	blocked := filepath.Join(receiver.downloads, "blocked")
+	os.WriteFile(blocked, nil, 0644)
+	receiver.downloads = filepath.Join(blocked, "downloads") // cannot be created
+	start(sender, receiver)
+
+	send(t, sender, "t1", src, "big.bin")
+	sender.waitFor("failed big.bin")
+	if err := sender.failure("big.bin"); !errors.Is(err, ErrPeerFailed) {
+		t.Errorf("sender got %v, want ErrPeerFailed", err)
+	}
+	if sender.count("disconnected")+receiver.count("disconnected") > 0 {
+		t.Error("the connection was dropped")
+	}
+}
+
+// "Sent" must mean that the file is there, whole and under its real name.
+func TestSentMeansSaved(t *testing.T) {
+	files := map[string][]byte{}
+	var names []string
+	for i := range 30 {
+		name := fmt.Sprintf("%d.bin", i)
+		files[name] = randomBytes(int64(i), 1000*i)
+		names = append(names, name)
+	}
+	src := writeFiles(t, files)
+	sender, receiver := connectPeers(t, nil)
+	start(sender, receiver)
+	send(t, sender, "t1", src, names...)
+	for _, name := range names {
+		sender.waitFor("sent " + name)
+		if got, err := os.ReadFile(filepath.Join(receiver.downloads, name)); err != nil || !bytes.Equal(got, files[name]) {
+			t.Errorf("%s was reported as sent but is not there: %v", name, err)
+		}
 	}
 }

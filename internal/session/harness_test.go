@@ -28,10 +28,10 @@ type testPeer struct {
 	t         *testing.T
 	downloads string
 
-	mu      sync.Mutex
-	log     []string
-	changed chan struct{}
-	pending map[string]string // accepted incoming root ID -> name
+	mu       sync.Mutex
+	log      []string
+	changed  chan struct{}
+	failures map[string]error // why sending or receiving an item failed
 
 	// accept decides which offered roots to take; nil takes everything.
 	accept func(name string) bool
@@ -118,7 +118,6 @@ func (p *testPeer) answer(transferId string, roots []*pb.RootEntry) {
 		ok := p.accept == nil || p.accept(r.GetName())
 		if ok {
 			allowed = append(allowed, r.GetId())
-			p.pending[r.GetId()] = r.GetName()
 		}
 		control.Files = append(control.Files, &pb.FileControl{FileId: r.GetId(), Allowed: ok})
 	}
@@ -145,24 +144,18 @@ func (p *testPeer) answer(transferId string, roots []*pb.RootEntry) {
 	}()
 }
 
-func (p *testPeer) received(rootId, name string) {
+func (p *testPeer) failed(what, name string, err error) {
 	p.mu.Lock()
-	delete(p.pending, rootId)
+	p.failures[name] = err
 	p.mu.Unlock()
-	p.record("received " + name)
+	p.record(what + " " + name)
 }
 
-// disconnected cleans up unfinished downloads, as the app does.
-func (p *testPeer) disconnected() {
+// failure returns why an item failed.
+func (p *testPeer) failure(name string) error {
 	p.mu.Lock()
-	unfinished := p.pending
-	p.pending = map[string]string{}
-	p.mu.Unlock()
-	for id := range unfinished {
-		p.DiscardIncomingRoot(id)
-	}
-	_ = p.Close()
-	p.record("disconnected")
+	defer p.mu.Unlock()
+	return p.failures[name]
 }
 
 // recorder forwards a session's events to its testPeer.
@@ -175,14 +168,20 @@ func (r recorder) FilesOffered(_ *PeerSession, transferId string, roots []*pb.Ro
 	r.answer(transferId, roots)
 }
 func (r recorder) ReceiveStarted(_ *PeerSession, i Item, _ int64) { r.record("receiving " + i.Name) }
-func (r recorder) ReceiveCompleted(_ *PeerSession, i Item)        { r.received(i.ID, i.Name) }
+func (r recorder) ReceiveCompleted(_ *PeerSession, i Item)        { r.record("received " + i.Name) }
 func (r recorder) SendStarted(_ *PeerSession, i Item)             { r.record("sending " + i.Name) }
 func (r recorder) SendCompleted(_ *PeerSession, i Item)           { r.record("sent " + i.Name) }
-func (r recorder) SendFailed(_ *PeerSession, i Item, _ error)     { r.record("failed " + i.Name) }
+func (r recorder) SendFailed(_ *PeerSession, i Item, err error)   { r.failed("failed", i.Name, err) }
 func (r recorder) SendDeclined(_ *PeerSession, transferId string, _ []*pb.RootEntry) {
 	r.record("declined " + transferId)
 }
-func (r recorder) Disconnected(*PeerSession) { r.disconnected() }
+func (r recorder) ReceiveFailed(_ *PeerSession, i Item, err error) {
+	r.failed("lost", i.Name, err)
+}
+func (r recorder) Disconnected(s *PeerSession) {
+	_ = s.Close() // as the app does
+	r.record("disconnected")
+}
 
 // connectPeers returns two sessions joined by a real TCP connection. wrap,
 // if set, can replace the first peer's side of it, e.g. to cut it off.
@@ -209,7 +208,7 @@ func connectPeers(t *testing.T, wrap func(net.Conn) net.Conn) (*testPeer, *testP
 	side := func(conn net.Conn, self, other string) *testPeer {
 		p := &testPeer{
 			t: t, downloads: t.TempDir(),
-			changed: make(chan struct{}), pending: map[string]string{},
+			changed: make(chan struct{}), failures: map[string]error{},
 		}
 		p.PeerSession = NewPeerSession(context.Background(),
 			tcp.NewTCPConnection(conn, discovery.Peer{ID: other, Name: other}, 0),

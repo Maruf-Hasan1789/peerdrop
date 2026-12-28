@@ -2,7 +2,6 @@ package session
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,9 +17,6 @@ import (
 
 // progressInterval limits how often progress is reported per item.
 const progressInterval = time.Second
-
-// ErrFileChanged is returned when a file got shorter after it was offered.
-var ErrFileChanged = errors.New("file changed while sending")
 
 // ErrNoAnswer is returned when nobody answered an offer in time.
 var ErrNoAnswer = errors.New("no answer from the device")
@@ -39,6 +35,9 @@ type sender struct {
 	// answers holds, per offered transfer, where to deliver the peer's reply.
 	mu      sync.Mutex
 	answers map[string]chan *pb.Control
+
+	// results holds, per root being sent, where to deliver its outcome.
+	results map[string]chan pb.RootStatus
 }
 
 func newSender(s *PeerSession, chunkSize int) *sender {
@@ -47,6 +46,7 @@ func newSender(s *PeerSession, chunkSize int) *sender {
 		chunkSize:     chunkSize,
 		answerTimeout: answerTimeout,
 		answers:       make(map[string]chan *pb.Control),
+		results:       make(map[string]chan pb.RootStatus),
 	}
 }
 
@@ -63,7 +63,7 @@ func (snd *sender) offer(transferId string, paths []string) error {
 		totalSize += r.GetSize()
 	}
 	err := s.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V1),
+		Version: int32(pb.Protocol_VERSION_V2),
 		Type:    pb.MessageType_MESSAGE_TYPE_HANDSHAKE,
 		Id:      transferId,
 		Payload: &pb.Message_Handshake{Handshake: &pb.Handshake{
@@ -138,103 +138,187 @@ func (snd *sender) handleControl(msg *pb.Message) {
 	ch <- control
 }
 
-// sendRoot sends every file of one accepted root, in order, and reports how
-// it went.
+// handleResult delivers the receiver's verdict on a root. It reports false if
+// the root is not being sent from here.
+func (snd *sender) handleResult(result *pb.RootResult) bool {
+	snd.mu.Lock()
+	defer snd.mu.Unlock()
+	ch, ok := snd.results[result.GetRootId()]
+	if ok {
+		delete(snd.results, result.GetRootId())
+		ch <- result.GetStatus() // has room, and is used once
+	}
+	return ok
+}
+
+// sendRoot sends one accepted root and reports how it went. It counts as sent
+// only once the receiver has verified and saved it.
 func (snd *sender) sendRoot(transferId string, root *pb.RootEntry, rootPath string) {
 	s := snd.session
 	item := itemOf(transferId, root)
+	result := make(chan pb.RootStatus, 1)
+	snd.mu.Lock()
+	snd.results[item.ID] = result
+	snd.mu.Unlock()
+	defer func() {
+		snd.mu.Lock()
+		delete(snd.results, item.ID)
+		snd.mu.Unlock()
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("recovered from panic while sending", "name", item.Name, "panic", r, "stack", string(debug.Stack()))
+			s.sendResult(item, pb.RootStatus_ROOT_STATUS_FAILED)
 			s.events.SendFailed(s, item, fmt.Errorf("internal error: %v", r))
 		}
 	}()
-	if len(root.GetFiles()) == 0 {
-		return
-	}
 
-	var sent int64
-	lastReport := time.Now()
-	progress := func(n int) {
-		sent += int64(n)
-		if time.Since(lastReport) > progressInterval {
-			lastReport = time.Now()
-			s.events.SendProgress(s, item, sent, root.GetSize())
-		}
-	}
-
-	for i, meta := range root.GetFiles() {
-		path := rootPath
-		if root.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
-			path = filepath.Join(rootPath, meta.GetPath())
-		}
-		f, err := os.Open(path)
-		if err == nil {
-			if i == 0 {
-				s.events.SendStarted(s, item)
+	s.events.SendStarted(s, item)
+	err := snd.sendFiles(item, root, rootPath, result)
+	switch {
+	case err == nil:
+		select {
+		case status := <-result:
+			err = verdict(status)
+		case <-s.done:
+			err = ErrConnectionLost
+			select {
+			case status := <-result: // it arrived just before the end
+				err = verdict(status)
+			default:
 			}
-			err = snd.sendFile(transferId, root.GetId(), meta, f, progress)
-			_ = f.Close()
 		}
-		if err != nil {
-			s.events.SendFailed(s, item, err)
-			return
-		}
+	case !errors.Is(err, errStopped) && !errors.Is(err, ErrConnectionLost):
+		// A problem on this side: the receiver is still waiting for data.
+		s.sendResult(item, errorStatus(err))
+	}
+	var stopped stoppedError
+	if errors.As(err, &stopped) {
+		err = stopped.reason
+	}
+	if err != nil {
+		s.events.SendFailed(s, item, err)
+		return
 	}
 	s.events.SendCompleted(s, item)
 }
 
-// sendFile sends exactly the size announced in the offer, even if the file
-// has changed on disk since then.
-func (snd *sender) sendFile(transferId, rootId string, meta *pb.FileMeta, r io.Reader, progress func(n int)) error {
-	totalChunks := (meta.GetSize() + int64(snd.chunkSize) - 1) / int64(snd.chunkSize)
-	return forEachChunk(r, meta.GetSize(), snd.chunkSize, func(index int64, offset int64, data []byte) error {
-		sum := sha256.Sum256(data)
-		err := snd.session.Send(&pb.Message{
-			Version: int32(pb.Protocol_VERSION_V1),
-			Type:    pb.MessageType_MESSAGE_TYPE_CHUNK,
-			Id:      transferId,
-			Payload: &pb.Message_Chunk{Chunk: &pb.Chunk{
-				FileId:   meta.GetId(),
-				RootId:   rootId,
-				Index:    int32(index),
-				Total:    int32(totalChunks),
-				Offset:   offset,
-				Size:     int64(len(data)),
-				Checksum: hex.EncodeToString(sum[:]),
-			}},
-		}, data)
-		if err != nil {
+// errStopped matches a stoppedError.
+var errStopped = errors.New("stopped by the receiver")
+
+// stoppedError means the receiver gave up on a root while it was being sent.
+type stoppedError struct{ reason error }
+
+func (e stoppedError) Error() string        { return e.reason.Error() }
+func (e stoppedError) Is(target error) bool { return target == errStopped }
+
+// verdict is nil if the receiver saved the root.
+func verdict(status pb.RootStatus) error {
+	if status == pb.RootStatus_ROOT_STATUS_SAVED {
+		return nil
+	}
+	return statusError(status)
+}
+
+// sendFiles sends every file of a root, in order. It stops early if the
+// receiver reports a problem on result.
+func (snd *sender) sendFiles(item Item, root *pb.RootEntry, rootPath string, result <-chan pb.RootStatus) error {
+	s := snd.session
+	if len(root.GetFiles()) == 0 {
+		return snd.sendDone(item, "", nil)
+	}
+
+	var sent int64
+	lastReport := time.Now()
+	progress := func(n int) error {
+		sent += int64(n)
+		if sent == root.GetSize() || time.Since(lastReport) > progressInterval {
+			lastReport = time.Now()
+			s.events.SendProgress(s, item, sent, root.GetSize())
+		}
+		select {
+		case status := <-result:
+			if err := verdict(status); err != nil {
+				return stoppedError{err}
+			}
+			return stoppedError{protocolErrorf("%q confirmed before it was sent", item.Name)}
+		default:
+			return nil
+		}
+	}
+
+	for _, meta := range root.GetFiles() {
+		path := rootPath
+		if root.GetType() == pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY {
+			path = filepath.Join(rootPath, meta.GetPath())
+		}
+		if err := snd.sendFile(item, meta, path, progress); err != nil {
 			return err
 		}
-		progress(len(data))
-		return nil
+	}
+	return nil
+}
+
+// sendFile sends exactly the size announced in the offer, even if the file
+// has changed on disk since then, followed by the hash of what was sent.
+func (snd *sender) sendFile(item Item, meta *pb.FileMeta, path string, progress func(n int) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.Join(ErrUnreadable, err)
+	}
+	defer f.Close()
+
+	hash := sha256.New()
+	err = forEachChunk(f, meta.GetSize(), snd.chunkSize, func(offset int64, data []byte) error {
+		hash.Write(data)
+		err := snd.session.Send(&pb.Message{
+			Version: int32(pb.Protocol_VERSION_V2),
+			Type:    pb.MessageType_MESSAGE_TYPE_CHUNK,
+			Id:      item.TransferID,
+			Payload: &pb.Message_Chunk{Chunk: &pb.Chunk{RootId: item.ID, FileId: meta.GetId(), Offset: offset}},
+		}, data)
+		if err != nil {
+			return errors.Join(ErrConnectionLost, err)
+		}
+		return progress(len(data))
 	})
+	if err != nil {
+		return err
+	}
+	return snd.sendDone(item, meta.GetId(), hash.Sum(nil))
+}
+
+func (snd *sender) sendDone(item Item, fileId string, sum []byte) error {
+	err := snd.session.Send(&pb.Message{
+		Version: int32(pb.Protocol_VERSION_V2),
+		Type:    pb.MessageType_MESSAGE_TYPE_DONE,
+		Id:      item.TransferID,
+		Payload: &pb.Message_Done{Done: &pb.FileDone{RootId: item.ID, FileId: fileId, Sha256: sum}},
+	}, nil)
+	if err != nil {
+		return errors.Join(ErrConnectionLost, err)
+	}
+	return nil
 }
 
 // forEachChunk reads exactly size bytes from r in chunks of chunkSize (the
-// last one may be shorter) and calls fn with each chunk's index, offset and
-// data. Short reads are retried with io.ReadFull, so offsets always match
-// what the receiver expects. If r ends early, it returns ErrFileChanged;
-// bytes beyond size are never read.
-func forEachChunk(r io.Reader, size int64, chunkSize int, fn func(index int64, offset int64, data []byte) error) error {
-	buf := make([]byte, chunkSize)
-	r = io.LimitReader(r, size)
-	for index, offset := int64(0), int64(0); offset < size; index++ {
-		n := int64(chunkSize)
-		if rest := size - offset; rest < n {
-			n = rest
-		}
-		if _, err := io.ReadFull(r, buf[:n]); err != nil {
+// last one may be shorter) and calls fn with each chunk's offset and data.
+// If r ends early, it returns ErrFileChanged; bytes beyond size are never
+// read.
+func forEachChunk(r io.Reader, size int64, chunkSize int, fn func(offset int64, data []byte) error) error {
+	buf := make([]byte, min(size, int64(chunkSize)))
+	for offset := int64(0); offset < size; {
+		data := buf[:min(size-offset, int64(len(buf)))]
+		if _, err := io.ReadFull(r, data); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return fmt.Errorf("%w: ended at %d of %d bytes", ErrFileChanged, offset, size)
 			}
+			return errors.Join(ErrUnreadable, err)
+		}
+		if err := fn(offset, data); err != nil {
 			return err
 		}
-		if err := fn(index, offset, buf[:n]); err != nil {
-			return err
-		}
-		offset += n
+		offset += int64(len(data))
 	}
 	return nil
 }

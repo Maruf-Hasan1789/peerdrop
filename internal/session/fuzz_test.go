@@ -61,7 +61,7 @@ func FuzzSanitizeNames(f *testing.F) {
 	})
 }
 
-// FuzzMessages plays two messages from a hostile peer to a session whose
+// FuzzMessages plays an offer and a message twice from a hostile peer to a session whose
 // user accepts everything. It must not panic or write outside the downloads.
 func FuzzMessages(f *testing.F) {
 	encode := func(m *pb.Message) []byte {
@@ -80,12 +80,17 @@ func FuzzMessages(f *testing.F) {
 		return encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_HANDSHAKE, Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}})
 	}
 	data := make([]byte, testChunk)
-	chunk := chunkMsg(0, 0, data)
+	chunk := chunkMsg(0)
 	chunk.Type = pb.MessageType_MESSAGE_TYPE_CHUNK
+	done := doneMsg(nil)
+	done.Type = pb.MessageType_MESSAGE_TYPE_DONE
 	f.Add(offerOf("notes.txt", "notes.txt", false), encode(chunk), data)
 	f.Add(offerOf("Docs", "a/b.txt", true), encode(chunk), data)
 	f.Add(offerOf("../x", "x", false), encode(chunk), data)
+	f.Add(offerOf("notes.txt", "notes.txt", false), encode(done), []byte{})
 	f.Add([]byte{}, encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_CHUNK}), []byte{1})
+	f.Add([]byte{}, encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_DONE}), []byte{})
+	f.Add([]byte{}, encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_RESULT}), []byte{})
 	f.Add([]byte{}, encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_CONTROL}), []byte{})
 	f.Fuzz(func(t *testing.T, first, second, payload []byte) {
 		if len(payload) > 1<<16 {
@@ -96,8 +101,14 @@ func FuzzMessages(f *testing.F) {
 		p.events = acceptAll{}
 		p.handleMessage(first, nil)
 		p.handleMessage(second, payload)
-		for id := range p.receiver.roots {
-			p.DiscardIncomingRoot(id)
+		p.handleMessage(second, payload)
+		p.receiver.connectionLost()
+		// Whatever was not finished must be gone.
+		downloads, _ := os.ReadDir(filepath.Join(parent, "Downloads"))
+		for _, e := range downloads {
+			if strings.HasSuffix(e.Name(), stageSuffix) && !strings.Contains(string(first), stageSuffix) {
+				t.Errorf("left %q behind", e.Name())
+			}
 		}
 		entries, _ := os.ReadDir(parent)
 		for _, e := range entries {
