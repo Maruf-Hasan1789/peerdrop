@@ -1,7 +1,7 @@
 import { EventsOn, WindowShow, WindowUnminimise } from "../../wailsjs/runtime";
 import { escapeHtml, fileTypeOf, formatBytes, hueOf, initialsOf, showToast } from "../utils/utils";
 import { closeModal, openModal } from "../core/modal";
-import { createTransferRow, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
+import { createTransferRow, markRowDone, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
 import { ReceiveFilePermission } from "../../wailsjs/go/app/App";
 const receivingTransfers = new Map();
 
@@ -170,36 +170,18 @@ EventsOn("receiving-progress", (payload) => {
     updateReceiveProgress(key, progress, `${formatBytes(received)} of ${formatBytes(total)}`);
 });
 
+// It is verified and has its real name.
 EventsOn("file-received", (payload) => {
-    // payload: { id, file }
-    const key = payload.id;
-
-    if (receivingTransfers.has(key)) {
-        updateReceiveProgress(key, 100);
-
-        // Keep the "Done" state visible briefly, then remove
-        setTimeout(() => {
-            removeReceiveCard(key);
-        }, 2500);
-    }
+    const transfer = takeReceiving(payload.id);
+    if (!transfer) return;
+    markRowDone(transfer.el);
+    setTimeout(() => removeRowAnimated(transfer.el), 2500);
 });
 
 EventsOn("receiving-failed", (payload) => {
-    // payload: { peerId, fileId, fileName }
-    console.log("Receiving Failed", payload);
-
-    const key = payload.Id ?? payload.id;
-    const transfer = receivingTransfers.get(key);
-    if (transfer) {
-        receivingTransfers.delete(key);
-        markRowFailed(transfer.el, "Sender disconnected");
-    }
-
-    showToast(
-        "Receiving failed",
-        `The sender disconnected while sending "${payload.file}".`,
-        "error"
-    );
+    const transfer = takeReceiving(payload.id);
+    if (transfer) markRowFailed(transfer.el, payload.reason);
+    showToast(`Couldn't receive "${payload.file}"`, payload.reason, "error");
 });
 
 // --- UI creators & helpers ---
@@ -226,13 +208,10 @@ function updateReceiveProgress(key, progress, detail) {
     setRowProgress(transfer.el, progress, detail);
 }
 
-function removeReceiveCard(key) {
+function takeReceiving(key) {
     const transfer = receivingTransfers.get(key);
-    if (!transfer) return;
-
     receivingTransfers.delete(key);
-    removeRowAnimated(transfer.el);
-    updateReceiveCount();
+    return transfer;
 }
 
 function updateReceiveCount() {

@@ -51,10 +51,12 @@ func (a *App) dropRequests(s *session.PeerSession) {
 	}
 }
 
-// failureReason says why a transfer failed, for the user. The reasons read the
-// same on both devices.
-func failureReason(err error, peer string) string {
+// failureReason says why a transfer failed, for the user. peer is the name of
+// the other device.
+func failureReason(err error, peer string, sending bool) string {
 	switch {
+	case errors.Is(err, session.ErrDiskFull) && sending:
+		return "Not enough disk space on " + peer
 	case errors.Is(err, session.ErrDiskFull):
 		return "Not enough disk space"
 	case errors.Is(err, session.ErrDamaged):
@@ -107,7 +109,7 @@ func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, er
 	slog.Warn("sending failed", "name", item.Name, "peerId", peer.ID, "err", err)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, statusFailed)
 	payload := sendPayload(s, item, "file")
-	payload["reason"] = failureReason(err, displayName(peer))
+	payload["reason"] = failureReason(err, displayName(peer), true)
 	e.app.emit("transfer-failed", payload)
 }
 
@@ -211,7 +213,7 @@ func (e incomingEvents) ReceiveFailed(s *session.PeerSession, item session.Item,
 		"peerId": peer.ID,
 		"id":     item.ID,
 		"file":   item.Name,
-		"reason": failureReason(err, displayName(peer)),
+		"reason": failureReason(err, displayName(peer), false),
 	})
 }
 

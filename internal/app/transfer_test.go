@@ -217,3 +217,22 @@ func TestRequestClosesWhenTheSenderLeaves(t *testing.T) {
 	_ = s.Close()
 	wantFields(t, "permission-expired", receiverUI.wait(t, "permission-expired"), map[string]string{"reason": "disconnected"})
 }
+
+func TestFailuresReachBothUsersWithAReason(t *testing.T) {
+	useTempConfig(t)
+	sender, senderUI := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	connectApps(t, sender, receiver)
+
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(src, []byte("hello"), 0644)
+	go func() { _ = sender.SendFileToPeer("receiver-id", []string{src}) }()
+	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
+	os.Remove(src)
+	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
+	})
+	want := map[string]string{"id": req.Files[0].ID, "file": "notes.txt", "reason": "The file can't be read"}
+	wantFields(t, "transfer-failed", senderUI.wait(t, "transfer-failed"), want)
+	wantFields(t, "receiving-failed", receiverUI.wait(t, "receiving-failed"), want)
+}

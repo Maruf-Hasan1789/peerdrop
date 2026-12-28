@@ -2,7 +2,7 @@ import {EventsOn} from "../../wailsjs/runtime";
 import {DisconnectPeer, PickFiles, PickFolder, SendFileToPeer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
 import {closeModal, onModalDismiss, openModal} from "../core/modal";
-import {createTransferRow, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress} from "./transfersPanel";
+import {createTransferRow, markRowDone, markRowFailed, removeRowAnimated, setRowProgress} from "./transfersPanel";
 
 const connectionErrorMsg = document.getElementById('connection-error-msg');
 const ERROR_MODAL_ID = 'connection-error-modal';
@@ -27,9 +27,8 @@ const toggle = document.getElementById('browse-dropdown-toggle');
 const menu = document.getElementById('browse-dropdown-menu');
 
 
-export const ongoingTransfers = new Map();
-// transferId -> { peerId, card, paused }
-const failedTransfers = new Set();
+const ongoingTransfers = new Map();
+// item id -> { peerId, card }
 
 
 function createTransferCard(id, peerId, fileName, transferId) {
@@ -37,63 +36,13 @@ function createTransferCard(id, peerId, fileName, transferId) {
     card.dataset.transferId = transferId;
     card.dataset.peerId = peerId;
 
-    ongoingTransfers.set(id, {
-        peerId,
-        transferId,
-        card,
-        paused: false,
-        state: "active"
-    });
-    updateTransferCount();
+    ongoingTransfers.set(id, {peerId, card});
 }
 
-
-function findTransferKey(key) {
-    if (ongoingTransfers.has(key)) return key;
-    for (const [k, t] of ongoingTransfers) {
-        if (t.transferId === key) return k;
-    }
-    return undefined;
-}
-
-const FAIL_REASONS = {
-    "peer-disconnected": "Device disconnected",
-    "backend-failed": "Connection lost",
-};
-
-export function cancelTransfer(transferId, reason = "unknown") {
-    const key = findTransferKey(transferId);
-    if (key === undefined) return;
-    const transfer = ongoingTransfers.get(key);
-
-    console.log(`[TRANSFER ENDED] ${transferId} (${reason})`);
-    ongoingTransfers.delete(key);
-
-    if (reason === "completed") {
-        transfer.state = "completed";
-        removeRowAnimated(transfer.card);
-    } else {
-        transfer.state = "failed";
-        failedTransfers.add(key);
-        markRowFailed(transfer.card, FAIL_REASONS[reason] || "Transfer interrupted");
-    }
-
-    updateTransferCount();
-}
-
-
-function updateProgress(id, progress) {
+function takeTransfer(id) {
     const transfer = ongoingTransfers.get(id);
-    if (!transfer || transfer.state !== "active") return;
-
-    setRowProgress(transfer.card, progress);
-
-    if (progress >= 100) {
-        transfer.state = "finishing";
-        setTimeout(() => {
-            cancelTransfer(id, "completed");
-        }, 2500);
-    }
+    ongoingTransfers.delete(id);
+    return transfer;
 }
 
 function initSendButton() {
@@ -135,11 +84,6 @@ if (document.readyState === "loading") {
 }
 
 
-function updateTransferCount() {
-    refreshTransfersPanel();
-}
-
-
 EventsOn("transfer-start", (payload) => {
     console.log(payload);
     createTransferCard(payload.id, payload.peerId , payload.fileName, payload.transferId);
@@ -147,25 +91,21 @@ EventsOn("transfer-start", (payload) => {
 
 
 EventsOn("transfer-progress", (payload) => {
-    console.log(payload);
-    let progress = parseFloat(payload.progress) * 100;
-    updateProgress(payload.id, progress);
+    setRowProgress(ongoingTransfers.get(payload.id)?.card, parseFloat(payload.progress) * 100);
 });
 
+// The other device has verified and saved it.
 EventsOn("transfer-complete", (payload) => {
-    console.log(payload);
-    updateProgress(payload.id, 100);
+    const transfer = takeTransfer(payload.id);
+    if (!transfer) return;
+    markRowDone(transfer.card);
+    setTimeout(() => removeRowAnimated(transfer.card), 2500);
 });
-
 
 EventsOn("transfer-failed", (payload) => {
-    console.log(payload);
-    cancelTransfer(payload.transferId, payload.reason ?? "backend-failed");
-    showToast(
-        "Sending failed",
-        `The receiver disconnected while sending "${payload.file}".`,
-        "error"
-    );
+    const transfer = takeTransfer(payload.id);
+    if (transfer) markRowFailed(transfer.card, payload.reason);
+    showToast(`Couldn't send "${payload.file}"`, payload.reason, "error");
 });
 
 EventsOn("wails:drop", (x, y, paths) => {
@@ -190,18 +130,6 @@ function showConnectionError(message) {
 
 function dismissConnectionError() {
     closeModal(ERROR_MODAL_ID);
-
-    failedTransfers.forEach(id => {
-        const transfer = ongoingTransfers.get(id);
-        if (transfer) {
-            transfer.card.remove();
-            ongoingTransfers.delete(id);
-        }
-    });
-
-    failedTransfers.clear();
-
-    updateTransferCount();
 }
 
 closeErrorBtn.addEventListener('click', dismissConnectionError);
