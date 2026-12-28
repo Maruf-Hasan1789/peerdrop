@@ -29,9 +29,15 @@ type App struct {
 	requestTimeout     time.Duration
 	mu                 sync.Mutex
 
-	// sessions holds the outgoing session for each peer ID.
+	// sessions holds the outgoing session for each peer ID, incoming the one
+	// each peer opened, and active the session of each running item.
 	sessions   map[string]*session.PeerSession
+	incoming   map[string]*session.PeerSession
+	active     map[string]*session.PeerSession
 	sessionsMu sync.Mutex
+
+	// partials keeps interrupted downloads for resuming.
+	partials *session.Partials
 
 	// emitEvent replaces the Wails event call in tests.
 	emitEvent func(name string, data any)
@@ -57,6 +63,9 @@ func NewApp(d *discovery.Discovery) *App {
 		pendingPermissions: make(map[string]pendingPermission),
 		requestTimeout:     requestTimeout,
 		sessions:           make(map[string]*session.PeerSession),
+		incoming:           make(map[string]*session.PeerSession),
+		active:             make(map[string]*session.PeerSession),
+		partials:           session.NewPartials(),
 	}
 }
 
@@ -84,6 +93,66 @@ func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
 func (a *App) HasSession(peerId string) bool {
 	_, ok := a.getSession(peerId)
 	return ok
+}
+
+// replaceIncoming registers a session a peer opened. A device only opens a
+// new one when its old one is gone, which this side may not have noticed.
+// Ending the old one makes its downloads resumable.
+func (a *App) replaceIncoming(s *session.PeerSession) {
+	peerId := s.GetPeerInfo().ID
+	a.sessionsMu.Lock()
+	old := a.incoming[peerId]
+	a.incoming[peerId] = s
+	a.sessionsMu.Unlock()
+	if old != nil {
+		_ = old.Stop()
+	}
+}
+
+func (a *App) removeIncoming(s *session.PeerSession) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	if peerId := s.GetPeerInfo().ID; a.incoming[peerId] == s {
+		delete(a.incoming, peerId)
+	}
+}
+
+func (a *App) itemStarted(s *session.PeerSession, item session.Item) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	a.active[item.ID] = s
+}
+
+func (a *App) itemEnded(item session.Item) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	delete(a.active, item.ID)
+}
+
+// CancelTransfer stops an item that is being sent or received. The usual
+// failed event follows, marked as cancelled.
+func (a *App) CancelTransfer(itemId string) {
+	a.sessionsMu.Lock()
+	s := a.active[itemId]
+	a.sessionsMu.Unlock()
+	if s != nil {
+		s.Cancel(itemId)
+	}
+}
+
+// Shutdown ends receiving and removes unfinished downloads. Call it when the
+// app exits.
+func (a *App) Shutdown() {
+	a.sessionsMu.Lock()
+	open := make([]*session.PeerSession, 0, len(a.incoming))
+	for _, s := range a.incoming {
+		open = append(open, s)
+	}
+	a.sessionsMu.Unlock()
+	for _, s := range open {
+		_ = s.Stop()
+	}
+	a.partials.Clear()
 }
 
 // removeSession forgets the session for peerId, but only if it is still s,

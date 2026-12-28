@@ -11,6 +11,9 @@ import (
 func (a *App) HandleConnection(conn transport.Connection) {
 	defer conn.Close()
 	s := session.NewPeerSession(a.ctx, conn, transport2.DefaultConfig(), incomingEvents{app: a})
+	s.KeepPartials(a.partials)
+	a.replaceIncoming(s)
+	defer a.removeIncoming(s)
 	s.Start(a.currentSettings().DownloadPath)
 	<-s.Done()
 }

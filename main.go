@@ -77,6 +77,7 @@ func main() {
 			}()
 		},
 		OnShutdown: func(context.Context) {
+			wailsApp.Shutdown()
 			// Give discovery a moment to say goodbye to the network.
 			stopDiscovery()
 			select {
