@@ -59,9 +59,18 @@ func validateHandshake(h *pb.Handshake) error {
 			return protocolErrorf("file root %q lists %d files", r.GetName(), len(r.GetFiles()))
 		}
 
-		files += len(r.GetFiles())
+		if !isDir && len(r.GetEmptyFolders()) != 0 {
+			return protocolErrorf("file root %q lists folders", r.GetName())
+		}
+
+		files += len(r.GetFiles()) + len(r.GetEmptyFolders())
 		if files > maxFilesPerTransfer {
 			return protocolErrorf("more than %d files", maxFilesPerTransfer)
+		}
+		for _, f := range r.GetEmptyFolders() {
+			if _, err := SanitizeRelPath(f); err != nil {
+				return protocolErrorf("folder %q in %q: %v", f, r.GetName(), err)
+			}
 		}
 
 		var rootSize int64

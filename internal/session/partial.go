@@ -40,6 +40,9 @@ func partialKey(peerId string, r *pb.RootEntry) string {
 	for _, f := range r.GetFiles() {
 		fmt.Fprintf(h, "%q %d %d\n", f.GetPath(), f.GetSize(), f.GetModified())
 	}
+	for _, f := range r.GetEmptyFolders() {
+		fmt.Fprintf(h, "%q\n", f)
+	}
 	return string(h.Sum(nil))
 }
 

@@ -454,7 +454,8 @@ func (rcv *receiver) createFile(root *incomingRoot, meta *pb.FileMeta) (*os.File
 	return f, nil
 }
 
-// stageFolder creates the temporary folder of a folder root.
+// stageFolder creates the temporary folder of a folder root, with the empty
+// folders in it.
 func (rcv *receiver) stageFolder(root *incomingRoot) error {
 	if root.stage != "" {
 		return nil
@@ -472,6 +473,21 @@ func (rcv *receiver) stageFolder(root *incomingRoot) error {
 	}
 	root.stage = path
 	root.created = append(root.created, path)
+	for _, folder := range root.entry.GetEmptyFolders() {
+		rel, err := SanitizeRelPath(folder)
+		if err != nil {
+			return err
+		}
+		full, err := SafeJoin(root.stage, rel)
+		if err != nil {
+			return err
+		}
+		dirs, err := mkdirAllTracked(root.stage, full)
+		root.created = append(root.created, dirs...)
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

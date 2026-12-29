@@ -794,6 +794,7 @@ type RootEntry struct {
 	Type          RootEntryType          `protobuf:"varint,3,opt,name=type,proto3,enum=transport.RootEntryType" json:"type,omitempty"`
 	Files         []*FileMeta            `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
 	Size          int64                  `protobuf:"varint,5,opt,name=size,proto3" json:"size,omitempty"`
+	EmptyFolders  []string               `protobuf:"bytes,6,rep,name=empty_folders,json=emptyFolders,proto3" json:"empty_folders,omitempty"` // paths of folders with nothing in them
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -861,6 +862,13 @@ func (x *RootEntry) GetSize() int64 {
 		return x.Size
 	}
 	return 0
+}
+
+func (x *RootEntry) GetEmptyFolders() []string {
+	if x != nil {
+		return x.EmptyFolders
+	}
+	return nil
 }
 
 type FileMeta struct {
@@ -1327,13 +1335,14 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\n" +
 	"total_size\x18\x02 \x01(\x03R\ttotalSize\x12\x1d\n" +
 	"\n" +
-	"chunk_size\x18\x03 \x01(\x05R\tchunkSize\"\x9c\x01\n" +
+	"chunk_size\x18\x03 \x01(\x05R\tchunkSize\"\xc1\x01\n" +
 	"\tRootEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12,\n" +
 	"\x04type\x18\x03 \x01(\x0e2\x18.transport.RootEntryTypeR\x04type\x12)\n" +
 	"\x05files\x18\x04 \x03(\v2\x13.transport.FileMetaR\x05files\x12\x12\n" +
-	"\x04size\x18\x05 \x01(\x03R\x04size\"d\n" +
+	"\x04size\x18\x05 \x01(\x03R\x04size\x12#\n" +
+	"\rempty_folders\x18\x06 \x03(\tR\femptyFolders\"d\n" +
 	"\bFileMeta\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
