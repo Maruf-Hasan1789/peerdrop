@@ -171,18 +171,30 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	slog.Info("files offered", "peerId", peer.ID, "transferId", transferId, "items", len(roots), "bytes", totalSize)
 
 	var files []domain.FileMetadata
+	need := totalSize
 	for _, r := range roots {
+		received := s.Received(r)
+		need -= received
 		files = append(files, domain.FileMetadata{
-			ID: r.GetId(), FileName: r.GetName(), FileSize: r.GetSize(), Received: s.Received(r),
+			ID: r.GetId(), FileName: r.GetName(), FileSize: r.GetSize(), Received: received,
 		})
 	}
+	settings := a.currentSettings()
+	free, err := a.freeSpace(settings.DownloadPath)
+	if err != nil {
+		slog.Warn("cannot tell how much disk space is left", "err", err)
+		free = -1
+	}
+	fits := free < 0 || need <= free
 
 	a.mu.Lock()
 	a.pendingPermissions[transferId] = pendingPermission{session: s, roots: roots}
 	a.mu.Unlock()
 
 	device, trusted := a.trusted.Get(peer.ID)
-	if a.currentSettings().IsPermissionRequiredToSendFiles && !device.AutoAccept {
+	ask := settings.IsPermissionRequiredToSendFiles && !device.AutoAccept
+	// Never fill the disk without asking: the user may want only some items.
+	if ask || !fits {
 		time.AfterFunc(a.requestTimeout, func() { a.expireRequest(transferId) })
 		a.emit("permission-request", discovery.SenderInfo{
 			ID:         peer.ID,
@@ -192,6 +204,7 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 			Files:      files,
 			Trusted:    trusted,
 			Lookalike:  a.trusted.Lookalike(peer.ID, peer.UserName),
+			FreeSpace:  free,
 		})
 		return
 	}

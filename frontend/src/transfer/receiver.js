@@ -54,6 +54,8 @@ function showPermissionPopup(sender) {
     const acceptBtn = document.getElementById("allow-btn");
     const acceptLabel = document.getElementById("allow-btn-label");
     const declineBtn = document.getElementById("deny-btn");
+    const spaceLine = document.getElementById("permission-space");
+    const spaceText = document.getElementById("permission-space-text");
     const files = sender.files || [];
     declineBtn.disabled = false;
     const senderName = sender.user_name || "A device";
@@ -103,9 +105,19 @@ function showPermissionPopup(sender) {
     function refresh() {
         const all = checks();
         const picked = all.filter(c => c.checked);
-        const pickedBytes = files
-            .filter(f => picked.some(c => c.dataset.fileId === String(f.id)))
-            .reduce((sum, f) => sum + Number(f.file_size || 0), 0);
+        const pickedFiles = files.filter(f => picked.some(c => c.dataset.fileId === String(f.id)));
+        const pickedBytes = pickedFiles.reduce((sum, f) => sum + Number(f.file_size || 0), 0);
+        const received = pickedFiles.reduce((sum, f) => sum + Number(f.received || 0), 0);
+
+        // Only a warning: the system may be able to make room, e.g. by
+        // emptying caches. If not, the transfer fails and cleans up.
+        const free = Number(sender.free_space ?? -1);
+        const need = pickedBytes - received;
+        spaceLine.hidden = free < 0 || need <= free;
+        if (!spaceLine.hidden) {
+            const missing = `Not enough disk space: this needs ${formatBytes(need)}, and ${formatBytes(free)} is free.`;
+            spaceText.textContent = all.length > 1 ? `${missing} Untick some items or make room.` : `${missing} Make room first.`;
+        }
         selectAll.checked = picked.length === all.length && all.length > 0;
         selectAll.indeterminate = picked.length > 0 && picked.length < all.length;
         summary.textContent = `${picked.length} of ${all.length} selected · ${formatBytes(pickedBytes)}`;

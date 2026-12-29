@@ -197,6 +197,32 @@ func TestFilesAreTakenWithoutAskingWhenAskingIsOff(t *testing.T) {
 	receiverUI.wait(t, "file-received")
 }
 
+// Without room for everything, the user is asked even if asking is off.
+func TestLowDiskSpaceAlwaysAsks(t *testing.T) {
+	useTempConfig(t)
+	for _, test := range []struct {
+		free int64
+		err  error
+		want string
+	}{
+		{4, nil, "permission-request"},
+		{5, nil, "file-received"},
+		{0, errors.New("unknown"), "file-received"},
+	} {
+		sender, _ := newTestApp(t, "sender", true)
+		receiver, receiverUI := newTestApp(t, "receiver", false)
+		receiver.freeSpace = func(string) (int64, error) { return test.free, test.err }
+		connectApps(t, sender, receiver)
+		src := filepath.Join(t.TempDir(), "notes.txt")
+		os.WriteFile(src, []byte("hello"), 0644)
+		go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+		data := receiverUI.wait(t, test.want)
+		if req, asked := data.(discovery.SenderInfo); asked && req.FreeSpace != test.free {
+			t.Errorf("the request says %d bytes are free, want %d", req.FreeSpace, test.free)
+		}
+	}
+}
+
 func TestDecliningTellsTheSender(t *testing.T) {
 	useTempConfig(t)
 	sender, senderUI := newTestApp(t, "sender", true)
