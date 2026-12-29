@@ -179,16 +179,7 @@ EventsOn("receiving-started", (payload) => {
 });
 
 EventsOn("receiving-progress", (payload) => {
-    const key = payload.id;
-
-    const received = Number(payload.totalReceived);
-    const total = Number(payload.totalBytes);
-
-    console.log("Received " + received + " Total " + total)
-
-    const progress = total > 0 ? (received / total) * 100 : 0;
-
-    updateReceiveProgress(key, progress, `${formatBytes(received)} of ${formatBytes(total)}`);
+    setRowProgress(receivingTransfers.get(payload.id)?.el, Number(payload.totalReceived), Number(payload.totalBytes));
 });
 
 // It is verified and has its real name.
@@ -213,20 +204,9 @@ function createReceiveCard(key, fileName) {
     const card = createTransferRow(key, fileName, "receive");
     card.dataset.key = key;
 
-    receivingTransfers.set(key, {
-        el: card,
-        lastProgress: 0
-    });
+    receivingTransfers.set(key, {el: card});
 
     updateReceiveCount();
-}
-
-function updateReceiveProgress(key, progress, detail) {
-    const transfer = receivingTransfers.get(key);
-    if (!transfer) return;
-
-    transfer.lastProgress = progress;
-    setRowProgress(transfer.el, progress, detail);
 }
 
 function takeReceiving(key) {

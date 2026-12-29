@@ -1046,7 +1046,9 @@ button { font-family: inherit; color: inherit; }
     font-variant-numeric: tabular-nums;
 }
 
-.dir-tag { display: inline-flex; align-items: center; gap: 3px; font-weight: 550; }
+.transfer-detail { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dir-tag { display: inline-flex; align-items: center; gap: 3px; font-weight: 550; flex-shrink: 0; }
 .dir-tag .material-symbols-outlined { font-size: 14px; }
 .dir-send { color: var(--pd-send-text); }
 .dir-receive { color: var(--pd-receive-text); }

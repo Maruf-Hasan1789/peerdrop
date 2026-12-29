@@ -1,5 +1,6 @@
 import {CancelTransfer} from "../../wailsjs/go/app/App";
-import {escapeHtml, fileTypeOf} from "../utils/utils";
+import {escapeHtml, fileTypeOf, formatBytes} from "../utils/utils";
+import {describeProgress, RateMeter} from "./rate";
 
 const body = document.getElementById("transfers-body");
 const sendList = document.getElementById("transfer-list");
@@ -78,18 +79,37 @@ function rowButton(className, icon, label) {
     return btn;
 }
 
-/** Updates bar + label. At 100% the data is there, but not verified yet. */
-export function setRowProgress(row, progress, detail) {
-    if (!row || row.querySelector(".row-cancel")?.disabled) return;
-    const pct = Math.max(0, Math.min(100, progress));
+// Rows with a running transfer -> {done, total, meter}
+const running = new Map();
+
+/** Updates bar, label and speed. At 100% the data is there, but not verified yet. */
+export function setRowProgress(row, done, total) {
+    if (!row) return;
+    const progress = running.get(row) ?? {meter: new RateMeter()};
+    progress.done = done;
+    progress.total = total;
+    progress.meter.add(done, performance.now());
+    running.set(row, progress);
+    if (row.querySelector(".row-cancel")?.disabled) return;
+    const pct = total > 0 ? Math.max(0, Math.min(100, (done / total) * 100)) : 0;
     row.querySelector(".progress-bar").style.width = `${pct}%`;
     row.querySelector(".status-label").textContent = pct >= 100 ? "Verifying…" : `${Math.floor(pct)}%`;
-    if (detail !== undefined) row.querySelector(".transfer-detail").textContent = detail;
+    showSpeed(row, progress);
 }
+
+function showSpeed(row, {done, total, meter}) {
+    row.querySelector(".transfer-detail").textContent = describeProgress(done, total, meter.rate(performance.now()));
+}
+
+// No progress events arrive when a transfer stalls, so also look regularly.
+setInterval(() => running.forEach((progress, row) => showSpeed(row, progress)), 1000);
 
 /** Shows that the item is verified and saved on the receiving device. */
 export function markRowDone(row) {
     if (!row) return;
+    const total = running.get(row)?.total;
+    running.delete(row);
+    if (total) row.querySelector(".transfer-detail").textContent = formatBytes(total);
     row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-done");
     row.querySelector(".progress-bar").style.width = "100%";
@@ -101,6 +121,7 @@ export function markRowDone(row) {
 /** Fades a finished row out, then removes it. */
 export function removeRowAnimated(row, onRemoved) {
     if (!row) return;
+    running.delete(row);
     row.classList.add("is-leaving");
     setTimeout(() => {
         row.remove();
@@ -115,6 +136,7 @@ export function removeRowAnimated(row, onRemoved) {
  */
 export function markRowFailed(row, reason, {cancelled = false, onRetry} = {}) {
     if (!row) return;
+    running.delete(row);
     row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-failed");
     row.querySelector(".status-label").innerHTML = cancelled

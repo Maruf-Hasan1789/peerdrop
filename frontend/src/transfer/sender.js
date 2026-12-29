@@ -87,7 +87,7 @@ EventsOn("transfer-start", ({id, peerId, path, fileName}) => {
 });
 
 EventsOn("transfer-progress", (payload) => {
-    setRowProgress(ongoingTransfers.get(payload.id), parseFloat(payload.progress) * 100);
+    setRowProgress(ongoingTransfers.get(payload.id), Number(payload.sent), Number(payload.total));
 });
 
 // The other device has verified and saved it.

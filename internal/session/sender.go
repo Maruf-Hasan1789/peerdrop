@@ -16,7 +16,7 @@ import (
 )
 
 // progressInterval limits how often progress is reported per item.
-const progressInterval = time.Second
+const progressInterval = time.Second / 2
 
 // ErrNoAnswer is returned when nobody answered an offer in time.
 var ErrNoAnswer = errors.New("no answer from the device")
