@@ -181,7 +181,8 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	a.pendingPermissions[transferId] = pendingPermission{session: s, roots: roots}
 	a.mu.Unlock()
 
-	if a.currentSettings().IsPermissionRequiredToSendFiles {
+	device, trusted := a.trusted.Get(peer.ID)
+	if a.currentSettings().IsPermissionRequiredToSendFiles && !device.AutoAccept {
 		time.AfterFunc(a.requestTimeout, func() { a.expireRequest(transferId) })
 		a.emit("permission-request", discovery.SenderInfo{
 			ID:         peer.ID,
@@ -189,6 +190,8 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 			Name:       peer.Name,
 			UserName:   peer.UserName,
 			Files:      files,
+			Trusted:    trusted,
+			Lookalike:  a.trusted.Lookalike(peer.ID, peer.UserName),
 		})
 		return
 	}

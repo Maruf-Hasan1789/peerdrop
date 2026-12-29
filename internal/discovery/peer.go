@@ -36,6 +36,11 @@ type PeerDTO struct {
 	UserName  string   `json:"user_name"`
 	// Compatible is false if one of the devices must be updated first.
 	Compatible bool `json:"compatible"`
+	// Trusted is true if the user has paired with the device.
+	Trusted bool `json:"trusted"`
+	// Lookalike is true if it is not trusted but has the name of a device
+	// that is.
+	Lookalike bool `json:"lookalike"`
 }
 
 func ToPeerDTO(p Peer) PeerDTO {

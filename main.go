@@ -60,7 +60,12 @@ func main() {
 
 	d := discovery.New(discovery.GetSelfPeer(self.ID(), port))
 	d.SetUserName(settings.UserName)
-	wailsApp := app.NewApp(d, self)
+	trusted, err := app.LoadTrustedDevices()
+	if err != nil {
+		fatal("cannot load the trusted devices", err)
+	}
+
+	wailsApp := app.NewApp(d, self, trusted)
 	d.AddObserver(wailsApp)
 	d.InUse = wailsApp.HasSession
 	listener.OnIncompatible = wailsApp.OnIncompatiblePeer

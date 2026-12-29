@@ -16,6 +16,7 @@ import (
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/trust"
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -24,12 +25,14 @@ type App struct {
 	ctx                context.Context
 	discovery          *discovery.Discovery
 	identity           *identity.Identity
+	trusted            *trust.Store
 	settings           *Settings // guarded by settingsMu
 	settingsMu         sync.Mutex
 	history            history
 	pendingPermissions map[string]pendingPermission
 	requestTimeout     time.Duration
-	mu                 sync.Mutex
+	pairing            *activePairing // nil if there is none
+	mu                 sync.Mutex     // guards pendingPermissions and pairing
 
 	// sessions holds the outgoing session for each peer ID, incoming the one
 	// each peer opened, and active the session of each running item.
@@ -59,10 +62,11 @@ type FileReceivePermissionResponse struct {
 	Files map[string]bool   `json:"files"`
 }
 
-func NewApp(d *discovery.Discovery, id *identity.Identity) *App {
+func NewApp(d *discovery.Discovery, id *identity.Identity, trusted *trust.Store) *App {
 	return &App{
 		discovery:          d,
 		identity:           id,
+		trusted:            trusted,
 		pendingPermissions: make(map[string]pendingPermission),
 		requestTimeout:     requestTimeout,
 		sessions:           make(map[string]*session.PeerSession),
@@ -173,7 +177,7 @@ func (a *App) ListPeers() []discovery.PeerDTO {
 	result := make([]discovery.PeerDTO, 0, len(peers))
 
 	for _, p := range peers {
-		result = append(result, discovery.ToPeerDTO(p))
+		result = append(result, a.peerDTO(p))
 	}
 	return result
 }
@@ -182,13 +186,13 @@ func (a *App) OnPeerAdded(peer discovery.Peer) {
 	// 🔥 Notify frontend immediately
 	if a.ctx != nil {
 		slog.Debug("peer found", "peer", peer.Name)
-		a.emit("peer-connected", discovery.ToPeerDTO(peer))
+		a.emit("peer-connected", a.peerDTO(peer))
 	}
 }
 
 func (a *App) OnPeerRemoved(peer discovery.Peer) {
 	if a.ctx != nil {
-		a.emit("peer-disconnected", discovery.ToPeerDTO(peer))
+		a.emit("peer-disconnected", a.peerDTO(peer))
 	}
 }
 
@@ -228,6 +232,8 @@ func connectError(err error, peer discovery.Peer) error {
 	switch {
 	case errors.As(err, &incompatible):
 		return updateNeeded(incompatible.Peer, incompatible.SelfVersion)
+	case errors.Is(err, transport.ErrCannotPair):
+		return userErrorf("%s has a version of PeerDrop without pairing. Update it there, then try again.", displayName(peer))
 	case errors.Is(err, transport.ErrWrongDevice):
 		return userErrorf("Another device answered instead of %s, so nothing was sent. Wait a moment, then try again.", displayName(peer))
 	default:
@@ -261,6 +267,7 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
 			return connectError(err, peerInfo)
 		}
+		a.noteName(conn.PeerInfo())
 		config := transport2.DefaultConfig()
 
 		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config, outgoingEvents{app: a})
