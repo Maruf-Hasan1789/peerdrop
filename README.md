@@ -1,7 +1,7 @@
 # PeerDrop
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.24+-green)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-green)](https://golang.org)
 [![Wails](https://img.shields.io/badge/Wails-v2-blueviolet)](https://wails.io)
 [![Latest Release](https://img.shields.io/github/v/release/Maruf-Hasan1789/peerdrop?include_prereleases)](https://github.com/Maruf-Hasan1789/peerdrop/releases)
 
@@ -136,7 +136,7 @@ sudo xattr -rd com.apple.quarantine /Applications/peerdropApp.app
 
 ### Prerequisites
 
-* Go 1.24+
+* Go 1.26+
 * Node.js 18+
 * Wails v2
 

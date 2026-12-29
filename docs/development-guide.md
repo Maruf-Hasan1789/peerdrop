@@ -5,7 +5,7 @@ If you want to run PeerDrop locally for development or contribute to the project
 
 ### Prerequisites
 Make sure you have installed:
-- Go 1.24+
+- Go 1.26+
 - Node.js 18+
 - npm 9+
 - Git

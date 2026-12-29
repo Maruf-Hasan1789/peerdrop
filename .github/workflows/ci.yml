@@ -16,7 +16,7 @@ concurrency:
 env:
   GO_VERSION: "1.26.x"
   NODE_VERSION: "22"
-  WAILS_VERSION: v2.11.0 # keep in step with go.mod
+  WAILS_VERSION: v2.17.7 # keep in step with go.mod
   STATICCHECK_VERSION: v0.8.2
 
 jobs:
