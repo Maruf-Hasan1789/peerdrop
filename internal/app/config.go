@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/trust"
 )
 
 type Settings struct {
@@ -73,6 +74,15 @@ func LoadIdentity() (*identity.Identity, error) {
 		return nil, err
 	}
 	return identity.Load(filepath.Join(filepath.Dir(*settingsFile), "device_key.pem"))
+}
+
+// LoadTrustedDevices returns the devices the user has paired with.
+func LoadTrustedDevices() (*trust.Store, error) {
+	settingsFile, err := getSettingsFilePath()
+	if err != nil {
+		return nil, err
+	}
+	return trust.Load(filepath.Join(filepath.Dir(*settingsFile), "trusted_devices.json"))
 }
 
 func getHostUserName() string {

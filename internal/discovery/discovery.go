@@ -20,6 +20,8 @@ type SenderInfo struct {
 	Port       string                `json:"port"`
 	UserName   string                `json:"user_name"`
 	Files      []domain.FileMetadata `json:"files"`
+	Trusted    bool                  `json:"trusted"`
+	Lookalike  bool                  `json:"lookalike"` // see PeerDTO
 }
 
 // Discovery knows this device and the peers currently on the network.

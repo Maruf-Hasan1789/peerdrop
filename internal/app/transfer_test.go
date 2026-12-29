@@ -19,6 +19,7 @@ import (
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/trust"
 )
 
 type sentEvent struct {
@@ -61,7 +62,11 @@ func newTestApp(t *testing.T, name string, ask bool) (*App, *uiLog) {
 		t.Fatal(err)
 	}
 	self := discovery.Peer{ID: id.ID(), Name: name, UserName: name + " name", Version: discovery.ProtocolVersion}
-	a := NewApp(discovery.New(self), id)
+	trusted, err := trust.Load(filepath.Join(t.TempDir(), "trusted.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(discovery.New(self), id, trusted)
 	a.ctx = context.Background()
 	a.settings = &Settings{DownloadPath: t.TempDir(), IsPermissionRequiredToSendFiles: ask}
 	l := &uiLog{}
