@@ -1,7 +1,7 @@
 import { EventsOn, WindowShow, WindowUnminimise } from "../../wailsjs/runtime";
 import { escapeHtml, fileTypeOf, formatBytes, hueOf, initialsOf, showToast } from "../utils/utils";
 import { closeModal, openModal } from "../core/modal";
-import { createTransferRow, endRow, markRowDone, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
+import { createTransferRow, endRow, markRowSaved, refreshTransfersPanel, setRowProgress } from "./transfersPanel";
 import { ReceiveFilePermission } from "../../wailsjs/go/app/App";
 const receivingTransfers = new Map();
 
@@ -185,9 +185,7 @@ EventsOn("receiving-progress", (payload) => {
 // It is verified and has its real name.
 EventsOn("file-received", (payload) => {
     const transfer = takeReceiving(payload.id);
-    if (!transfer) return;
-    markRowDone(transfer.el);
-    setTimeout(() => removeRowAnimated(transfer.el), 2500);
+    if (transfer) markRowSaved(transfer.el, payload);
 });
 
 EventsOn("receiving-failed", (payload) => {

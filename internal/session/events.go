@@ -7,7 +7,7 @@ type Item struct {
 	TransferID string
 	ID         string
 	Name       string
-	Path       string // where it is on this device; only when sending
+	Path       string // where it is on this device; when receiving, once it is saved
 }
 
 // Events is told what happens on a session. The app turns these into UI

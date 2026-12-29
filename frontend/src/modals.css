@@ -531,6 +531,8 @@ a.btn-secondary-pd { padding-right: 14px; }
     text-overflow: ellipsis;
 }
 
+.history-actions { display: flex; flex-shrink: 0; }
+
 .history-side {
     display: flex;
     flex-direction: column;

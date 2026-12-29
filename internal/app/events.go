@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -237,11 +238,13 @@ func (e incomingEvents) ReceiveCompleted(s *session.PeerSession, item session.It
 	e.app.itemEnded(item)
 	peer := s.GetPeerInfo()
 	slog.Info("received", "name", item.Name, "peerId", peer.ID)
-	e.app.record(peer, item.TransferID, item.Name, directionReceived, statusCompleted)
+	savedId := e.app.recordSaved(peer, item)
 	e.app.emit("file-received", map[string]interface{}{
-		"id":   item.ID,
-		"file": item.Name,
-		"peer": peer.UserName,
+		"id":       item.ID,
+		"file":     filepath.Base(item.Path), // it may have been numbered
+		"peer":     peer.UserName,
+		"savedId":  savedId,
+		"openable": canOpen(item.Path),
 	})
 }
 

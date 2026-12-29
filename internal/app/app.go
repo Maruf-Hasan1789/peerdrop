@@ -13,6 +13,7 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/diskspace"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/opener"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
@@ -45,8 +46,14 @@ type App struct {
 	// partials keeps interrupted downloads for resuming.
 	partials *session.Partials
 
-	// freeSpace is diskspace.Free, except in tests.
+	// saved holds where received items are, by the ID given to them here. The
+	// history has them too, but it can be cleared.
+	saved sync.Map
+
+	// These are diskspace.Free, opener.Open and opener.Show, except in tests.
 	freeSpace func(dir string) (int64, error)
+	openFile  func(path string) error
+	showFile  func(path string) error
 
 	// emitEvent replaces the Wails event call in tests.
 	emitEvent func(name string, data any)
@@ -78,6 +85,8 @@ func NewApp(d *discovery.Discovery, id *identity.Identity, trusted *trust.Store)
 		active:             make(map[string]*session.PeerSession),
 		partials:           session.NewPartials(),
 		freeSpace:          diskspace.Free,
+		openFile:           opener.Open,
+		showFile:           opener.Show,
 	}
 }
 

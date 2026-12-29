@@ -1,5 +1,6 @@
 import {ClearTransferHistory, GetTransferHistories} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
+import {savedButtonsHtml} from "../transfer/saved";
 import {closeModal, onModalDismiss, openModal} from "./modal";
 
 const MODAL_ID = "transfer-history-modal";
@@ -90,6 +91,7 @@ function rowHtml(item) {
                     <span class="history-peer">${peer}</span>
                 </span>
             </div>
+            ${item.saved_id ? `<div class="history-actions">${savedButtonsHtml(item.saved_id, item.openable, item.file_name)}</div>` : ""}
             <div class="history-side">
                 <span class="history-time">${timeLabel(item.time_stamp)}</span>
                 <span class="status-dot ${statusClass}">${statusText}</span>

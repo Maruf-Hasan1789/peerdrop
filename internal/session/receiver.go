@@ -310,6 +310,7 @@ func (rcv *receiver) save(root *incomingRoot) {
 		return
 	}
 	root.saved = true
+	root.item.Path = path
 	root.created = nil // from now on it belongs to the user
 	slog.Debug("saved", "path", path)
 	s := rcv.session

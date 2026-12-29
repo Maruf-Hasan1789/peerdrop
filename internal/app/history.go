@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
+	"github.com/google/uuid"
 )
 
 // maxHistory is how many entries are kept; the oldest are dropped first.
@@ -34,6 +36,14 @@ type transferHistory struct {
 	TransferType string `json:"transfer_type"` // SENT or RECEIVED
 	Status       string `json:"status"`        // COMPLETED, FAILED, DECLINED or CANCELLED
 	TimeStamp    int64  `json:"time_stamp"`
+
+	// Only for received items that were saved. The ID is made here, because a
+	// sender could use the same one twice.
+	SavedID string `json:"saved_id,omitempty"`
+	Path    string `json:"path,omitempty"`
+
+	// Openable is set for the frontend, and not stored.
+	Openable bool `json:"openable,omitempty"`
 }
 
 // history keeps past transfers, oldest first, in memory and on disk. The
@@ -155,21 +165,44 @@ func (h *history) clear() error {
 
 // record adds a finished transfer of one item to the history.
 func (a *App) record(peer discovery.Peer, transferId, name, direction, status string) {
-	err := a.history.add(transferHistory{
+	a.addHistory(transferHistory{
 		Peer:         peer.UserName,
 		TransferID:   transferId,
 		FileName:     name,
 		TransferType: direction,
 		Status:       status,
-		TimeStamp:    time.Now().UnixMilli(),
 	})
-	if err != nil {
+}
+
+// recordSaved adds a received item, and returns the ID to open it with.
+func (a *App) recordSaved(peer discovery.Peer, item session.Item) string {
+	id := uuid.NewString()
+	a.saved.Store(id, item.Path)
+	a.addHistory(transferHistory{
+		Peer:         peer.UserName,
+		TransferID:   item.TransferID,
+		FileName:     filepath.Base(item.Path),
+		TransferType: directionReceived,
+		Status:       statusCompleted,
+		SavedID:      id,
+		Path:         item.Path,
+	})
+	return id
+}
+
+func (a *App) addHistory(e transferHistory) {
+	e.TimeStamp = time.Now().UnixMilli()
+	if err := a.history.add(e); err != nil {
 		slog.Error("cannot save transfer history", "err", err)
 	}
 }
 
 func (a *App) GetTransferHistories() ([]transferHistory, error) {
-	return a.history.all()
+	entries, err := a.history.all()
+	for i, e := range entries {
+		entries[i].Openable = e.Path != "" && canOpen(e.Path)
+	}
+	return entries, err
 }
 
 func (a *App) ClearTransferHistory() error {
