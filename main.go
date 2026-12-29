@@ -74,9 +74,12 @@ func main() {
 	discoveryDone := make(chan struct{})
 
 	err = wails.Run(&options.App{
-		Title:  "PeerDrop",
-		Width:  1920,
-		Height: 1080,
+		Title: "PeerDrop",
+		// Fits on a small laptop screen, with room for the task bar.
+		Width:     1080,
+		Height:    700,
+		MinWidth:  720,
+		MinHeight: 520,
 		OnStartup: func(ctx context.Context) {
 			wailsApp.Startup(ctx, settings)
 
