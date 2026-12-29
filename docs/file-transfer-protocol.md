@@ -1,7 +1,7 @@
 # PeerDrop Transfer Protocol (PTP)
 
-PeerDrop transfers files with its own protocol over TCP: Protobuf headers for
-metadata, and raw bytes for file contents. This describes **version 2**.
+PeerDrop transfers files with its own protocol over TLS 1.3: Protobuf headers for
+metadata, and raw bytes for file contents. This describes **version 3**.
 
 Devices only exchange files if they speak the same version. The schema is in
 [`transfer.proto`](../internal/transport/pb/transfer.proto).
@@ -10,10 +10,32 @@ Devices only exchange files if they speak the same version. The schema is in
 |---|---|
 | 1 | First version. A hash per chunk; the sender did not learn whether files were saved. |
 | 2 | One hash per file. The receiver reports the result of every item. Empty files and folders are sent. |
+| 3 | Connections are encrypted, and device IDs are proven. The ID is no longer in the hello. |
 
 ---
 
-## 1. Framing
+## 1. Encryption and identity
+
+Each device has a permanent Ed25519 key, created on the first start and kept in
+`device_key.pem` in the config folder. Its **ID** is the first 16 bytes of the
+SHA-256 of the public key, in hex. Devices announce their ID on the network.
+
+Every connection uses TLS 1.3, and both sides show a self-signed certificate with
+their key. No authority is involved. Instead, each side derives the ID from the key
+that the other has just proven to own. The connecting side closes the connection if
+that is not the ID it meant to reach.
+
+This keeps others on the network from reading or changing a transfer, and from
+using the ID of another device. **It does not say who a device belongs to:** anyone
+can announce a device with any display name. See section 7.
+
+Versions before 3 are not encrypted. Their first byte is always 0, while TLS starts
+with 22. They get an unencrypted hello, so that they learn about the version, and
+are then disconnected.
+
+---
+
+## 2. Framing
 
 Every message uses the same frame. Numbers are big-endian.
 
@@ -37,11 +59,11 @@ A peer that breaks these limits is disconnected:
 
 ---
 
-## 2. Messages
+## 3. Messages
 
 | Message | Direction | Meaning |
 |---|---|---|
-| `Hello` | Both | Who I am, and which version I speak |
+| `Hello` | Both | My display name, and which version I speak |
 | `Handshake` | Sender → receiver | The files on offer |
 | `Control` | Receiver → sender | Which of them the user accepts |
 | `Chunk` | Sender → receiver | Part of a file, with its bytes as payload |
@@ -53,7 +75,7 @@ everything in it.
 
 ---
 
-## 3. A transfer
+## 4. A transfer
 
 ```
 Sender                                              Receiver
@@ -131,7 +153,7 @@ and modification times.
 
 ---
 
-## 4. On the receiving device
+## 5. On the receiving device
 
 An item is received as `<name>.peerdrop-part` in the download folder, and renamed
 when it is complete. If the name is taken, it becomes `<name> (1)` and so on;
@@ -142,7 +164,7 @@ It is removed when the app exits.
 
 ---
 
-## 5. Errors
+## 6. Errors
 
 | Problem | What happens |
 |---|---|
@@ -152,7 +174,9 @@ It is removed when the app exits.
 
 ---
 
-## 6. Not yet part of the protocol
+## 7. Not yet part of the protocol
 
-- **Encryption.** Files and names are sent as they are. Only use networks you trust.
+- **Pairing.** There is no way yet to check that a device called "Eren" is really
+  Eren's. The receiver is therefore asked before every transfer, also before
+  resuming one.
 - **Resuming after the receiving app was restarted.**
