@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/diskspace"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
@@ -44,6 +45,9 @@ type App struct {
 	// partials keeps interrupted downloads for resuming.
 	partials *session.Partials
 
+	// freeSpace is diskspace.Free, except in tests.
+	freeSpace func(dir string) (int64, error)
+
 	// emitEvent replaces the Wails event call in tests.
 	emitEvent func(name string, data any)
 }
@@ -73,6 +77,7 @@ func NewApp(d *discovery.Discovery, id *identity.Identity, trusted *trust.Store)
 		incoming:           make(map[string]*session.PeerSession),
 		active:             make(map[string]*session.PeerSession),
 		partials:           session.NewPartials(),
+		freeSpace:          diskspace.Free,
 	}
 }
 

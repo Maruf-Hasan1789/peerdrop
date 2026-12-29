@@ -692,6 +692,7 @@ a.btn-secondary-pd { padding-right: 14px; }
 .trust-line .material-symbols-outlined { font-size: 17px; }
 .trust-line.is-trusted { color: var(--pd-success-text); }
 .trust-line.is-warning { color: var(--pd-danger-text); }
+.space-line { padding: 12px 24px 14px; }
 
 /* ============================================================
    Pairing

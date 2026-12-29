@@ -22,6 +22,9 @@ type SenderInfo struct {
 	Files      []domain.FileMetadata `json:"files"`
 	Trusted    bool                  `json:"trusted"`
 	Lookalike  bool                  `json:"lookalike"` // see PeerDTO
+
+	// FreeSpace is the room left for downloads in bytes, or -1 if unknown.
+	FreeSpace int64 `json:"free_space"`
 }
 
 // Discovery knows this device and the peers currently on the network.
