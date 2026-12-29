@@ -27,6 +27,7 @@ const (
 	Protocol_VERSION_UNSPECIFIED Protocol = 0
 	Protocol_VERSION_V1          Protocol = 1
 	Protocol_VERSION_V2          Protocol = 2
+	Protocol_VERSION_V3          Protocol = 3
 )
 
 // Enum value maps for Protocol.
@@ -35,11 +36,13 @@ var (
 		0: "VERSION_UNSPECIFIED",
 		1: "VERSION_V1",
 		2: "VERSION_V2",
+		3: "VERSION_V3",
 	}
 	Protocol_value = map[string]int32{
 		"VERSION_UNSPECIFIED": 0,
 		"VERSION_V1":          1,
 		"VERSION_V2":          2,
+		"VERSION_V3":          3,
 	}
 )
 
@@ -525,7 +528,6 @@ func (*Message_Result) isMessage_Payload() {}
 
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Port          int32                  `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
 	Version       string                 `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
@@ -562,13 +564,6 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
 	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *Hello) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
 }
 
 func (x *Hello) GetName() string {
@@ -1181,13 +1176,12 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	" \x01(\v2\x12.transport.ControlH\x00R\acontrol\x12)\n" +
 	"\x04done\x18\v \x01(\v2\x13.transport.FileDoneH\x00R\x04done\x12/\n" +
 	"\x06result\x18\f \x01(\v2\x15.transport.RootResultH\x00R\x06resultB\t\n" +
-	"\apayload\"v\n" +
-	"\x05Hello\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\apayload\"l\n" +
+	"\x05Hello\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\x05R\x04port\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12\x1b\n" +
-	"\tuser_name\x18\x05 \x01(\tR\buserName\"u\n" +
+	"\tuser_name\x18\x05 \x01(\tR\buserNameJ\x04\b\x01\x10\x02\"u\n" +
 	"\tHandshake\x12*\n" +
 	"\x05roots\x18\x01 \x03(\v2\x14.transport.RootEntryR\x05roots\x12\x1d\n" +
 	"\n" +
@@ -1228,13 +1222,15 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\fFileProgress\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x1a\n" +
-	"\bcomplete\x18\x03 \x01(\bR\bcomplete*C\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete*S\n" +
 	"\bProtocol\x12\x17\n" +
 	"\x13VERSION_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"VERSION_V1\x10\x01\x12\x0e\n" +
 	"\n" +
-	"VERSION_V2\x10\x02*\xc7\x01\n" +
+	"VERSION_V2\x10\x02\x12\x0e\n" +
+	"\n" +
+	"VERSION_V3\x10\x03*\xc7\x01\n" +
 	"\vMessageType\x12\x1c\n" +
 	"\x18MESSAGE_TYPE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MESSAGE_TYPE_HELLO\x10\x01\x12\x1a\n" +

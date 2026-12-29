@@ -36,7 +36,12 @@ func fatal(msg string, err error) {
 func main() {
 	setupLogging()
 
-	listener, err := transport.NewListener()
+	self, err := app.LoadIdentity()
+	if err != nil {
+		fatal("cannot load the device key", err)
+	}
+
+	listener, err := transport.NewListener(self)
 
 	if err != nil {
 		fatal("cannot listen for connections", err)
@@ -53,14 +58,9 @@ func main() {
 		fatal("cannot load settings", err)
 	}
 
-	self, err := app.LoadIdentity()
-	if err != nil {
-		fatal("cannot load the device key", err)
-	}
-
 	d := discovery.New(discovery.GetSelfPeer(self.ID(), port))
 	d.SetUserName(settings.UserName)
-	wailsApp := app.NewApp(d)
+	wailsApp := app.NewApp(d, self)
 	d.AddObserver(wailsApp)
 	d.InUse = wailsApp.HasSession
 	listener.OnIncompatible = wailsApp.OnIncompatiblePeer

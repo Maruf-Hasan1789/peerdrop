@@ -139,7 +139,7 @@ func (s *PeerSession) Answer(transferId string, roots []*pb.RootEntry, accepted 
 	s.receiver.allow(transferId, accepted)
 	control.Resume = s.receiver.resume(accepted)
 	err := s.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V2),
+		Version: int32(pb.Protocol_VERSION_V3),
 		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
 		Id:      transferId,
 		Payload: &pb.Message_Control{Control: control},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 )
 
 const (
@@ -22,25 +23,33 @@ const (
 // ErrNoAddress is returned when a peer has no address to dial.
 var ErrNoAddress = errors.New("peer has no address")
 
-type Dialer struct{}
+// Dialer connects to other devices as the one with the given identity.
+type Dialer struct {
+	Identity *identity.Identity
+}
 
 // Dial connects to the peer on whichever of its addresses answers first.
 // Devices often announce addresses that cannot be reached, such as those of
-// virtual machines.
+// virtual machines. The connection is encrypted, and it fails with
+// ErrWrongDevice if the device that answers does not have the key of peer.ID.
 func (dialer *Dialer) Dial(ctx context.Context, peer discovery.Peer, selfPeer *discovery.Peer) (Connection, error) {
 	conn, err := dialAny(ctx, peer.Addresses, peer.Port)
 	if err != nil {
 		return nil, err
 	}
-	return Connect(ctx, conn, *selfPeer)
+	return Connect(ctx, conn, dialer.Identity, *selfPeer, peer.ID)
 }
 
-// Connect does the hello exchange on a connection this device opened, and
-// closes it if that fails.
-func Connect(ctx context.Context, conn net.Conn, self discovery.Peer) (Connection, error) {
+// Connect encrypts a connection this device opened to peerID and does the
+// hello exchange. It closes the connection if that fails.
+func Connect(ctx context.Context, conn net.Conn, id *identity.Identity, self discovery.Peer, peerID string) (Connection, error) {
+	if peerID == "" {
+		_ = conn.Close()
+		return nil, ErrWrongDevice // never connect to just anyone
+	}
 	setKeepAlive(conn)
 	tcpConnection := &tcpConnection{conn: conn, role: outbound}
-	if err := handshake(ctx, tcpConnection, &self); err != nil {
+	if err := handshake(ctx, tcpConnection, id, &self, peerID); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

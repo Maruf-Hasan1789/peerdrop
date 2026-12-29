@@ -2,15 +2,19 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
@@ -52,8 +56,12 @@ func (l *uiLog) wait(t *testing.T, name string) any {
 
 func newTestApp(t *testing.T, name string, ask bool) (*App, *uiLog) {
 	t.Helper()
-	self := discovery.Peer{ID: name + "-id", Name: name, UserName: name + " name", Version: discovery.ProtocolVersion}
-	a := NewApp(discovery.New(self))
+	id, err := identity.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := discovery.Peer{ID: id.ID(), Name: name, UserName: name + " name", Version: discovery.ProtocolVersion}
+	a := NewApp(discovery.New(self), id)
 	a.ctx = context.Background()
 	a.settings = &Settings{DownloadPath: t.TempDir(), IsPermissionRequiredToSendFiles: ask}
 	l := &uiLog{}
@@ -76,15 +84,15 @@ func connectApps(t *testing.T, sender, receiver *App) *session.PeerSession {
 type throttled struct{ net.Conn }
 
 func (c throttled) Write(b []byte) (int, error) {
-	if len(b) > 100_000 {
-		time.Sleep(10 * time.Millisecond)
+	if len(b) > 10_000 { // a full TLS record, 16 KB
+		time.Sleep(200 * time.Microsecond)
 	}
 	return c.Conn.Write(b)
 }
 
 func connectAppsVia(t *testing.T, sender, receiver *App, wrap func(net.Conn) net.Conn) *session.PeerSession {
 	t.Helper()
-	l, err := transport.NewListener()
+	l, err := transport.NewListener(receiver.identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +103,7 @@ func connectAppsVia(t *testing.T, sender, receiver *App, wrap func(net.Conn) net
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := transport.Connect(context.Background(), wrap(raw), sender.discovery.Self())
+	conn, err := transport.Connect(context.Background(), wrap(raw), sender.identity, sender.discovery.Self(), receiver.identity.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,11 +148,11 @@ func TestSendingAndReceivingUpdatesTheFrontend(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
 	sent := make(chan error, 1)
-	go func() { sent <- sender.SendFileToPeer("receiver-id", []string{src}) }()
+	go func() { sent <- sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 
 	// The receiver is asked first, and sees who is asking.
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
-	if req.ID != "sender-id" || req.UserName != "sender name" || len(req.Files) != 1 ||
+	if req.ID != sender.identity.ID() || req.UserName != "sender name" || len(req.Files) != 1 ||
 		req.Files[0].FileName != "notes.txt" || req.Files[0].FileSize != 5 {
 		t.Fatalf("unexpected request %+v", req)
 	}
@@ -156,7 +164,7 @@ func TestSendingAndReceivingUpdatesTheFrontend(t *testing.T) {
 	}
 
 	id := req.Files[0].ID
-	key := map[string]string{"id": id, "peerId": "receiver-id", "transferId": req.TransferId + id}
+	key := map[string]string{"id": id, "peerId": receiver.identity.ID(), "transferId": req.TransferId + id}
 	wantFields(t, "transfer-start", senderUI.wait(t, "transfer-start"), key)
 	wantFields(t, "transfer-start", senderUI.wait(t, "transfer-start"), map[string]string{"fileName": "notes.txt"})
 	wantFields(t, "transfer-complete", senderUI.wait(t, "transfer-complete"), key)
@@ -178,7 +186,7 @@ func TestFilesAreTakenWithoutAskingWhenAskingIsOff(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	if err := sender.SendFileToPeer("receiver-id", []string{src}); err != nil {
+	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	receiverUI.wait(t, "file-received")
@@ -192,13 +200,13 @@ func TestDecliningTellsTheSender(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer("receiver-id", []string{src}) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
 		Mode: pb.PermissionMode_PERMISSION_MODE_NONE,
 	})
 	wantFields(t, "transfer-permission-denied", senderUI.wait(t, "transfer-permission-denied"),
-		map[string]string{"peerId": "receiver-id", "transferId": req.TransferId})
+		map[string]string{"peerId": receiver.identity.ID(), "transferId": req.TransferId})
 }
 
 func TestUnansweredRequestIsDeclined(t *testing.T) {
@@ -210,7 +218,7 @@ func TestUnansweredRequestIsDeclined(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	if err := sender.SendFileToPeer("receiver-id", []string{src}); err != nil {
+	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
@@ -235,7 +243,7 @@ func TestRequestClosesWhenTheSenderLeaves(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer("receiver-id", []string{src}) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	receiverUI.wait(t, "permission-request")
 	_ = s.Close()
 	wantFields(t, "permission-expired", receiverUI.wait(t, "permission-expired"), map[string]string{"reason": "disconnected"})
@@ -249,7 +257,7 @@ func TestFailuresReachBothUsersWithAReason(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer("receiver-id", []string{src}) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	os.Remove(src)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
@@ -265,7 +273,7 @@ func begin(t *testing.T, sender, receiver *App, senderUI, receiverUI *uiLog, pat
 	t.Helper()
 	receiverUI.reset()
 	senderUI.reset()
-	go func() { _ = sender.SendFileToPeer("receiver-id", []string{path}) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
 		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
@@ -322,7 +330,7 @@ func TestReconnectingResumesAndExitCleansUp(t *testing.T) {
 	connectAppsVia(t, sender, receiver, slow) // replaces the first one
 	receiverUI.wait(t, "receiving-failed")
 	receiverUI.reset()
-	go func() { _ = sender.SendFileToPeer("receiver-id", []string{path}) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	if got := req.Files[0].Received; got <= 0 || got >= 40<<20 {
 		t.Errorf("the request says %d bytes are here already", got)
@@ -336,5 +344,18 @@ func TestReconnectingResumesAndExitCleansUp(t *testing.T) {
 	receiver.Shutdown()
 	if left, _ := os.ReadDir(receiver.currentSettings().DownloadPath); len(left) != 0 {
 		t.Errorf("left %s behind", left[0].Name())
+	}
+}
+
+func TestConnectErrorsAreExplained(t *testing.T) {
+	eren := discovery.Peer{UserName: "Eren", Version: "2"}
+	for want, err := range map[string]error{
+		"older version":    &transport.IncompatibleError{Peer: eren, SelfVersion: "3"},
+		"Another device":   fmt.Errorf("x: %w", transport.ErrWrongDevice),
+		"Couldn't reach E": errors.New("refused"),
+	} {
+		if got := connectError(err, eren).Error(); !strings.Contains(got, want) || !strings.Contains(got, "Eren") {
+			t.Errorf("%v is explained as %q", err, got)
+		}
 	}
 }

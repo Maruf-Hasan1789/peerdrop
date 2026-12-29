@@ -74,14 +74,14 @@ func (conn *tcpConnection) Send(header []byte, payload []byte) error {
 		return fmt.Errorf("%w: header %d bytes, frame %d bytes", ErrFrameTooLarge, headerLen, totalLen)
 	}
 
-	var prefix [8]byte
-	binary.BigEndian.PutUint32(prefix[:4], uint32(totalLen))
-	binary.BigEndian.PutUint32(prefix[4:8], uint32(headerLen))
-
-	buffers := net.Buffers{
-		prefix[:],
-		header,
-		payload,
+	// One write for both, as each write is encrypted and sent separately.
+	head := make([]byte, 0, 8+headerLen)
+	head = binary.BigEndian.AppendUint32(head, uint32(totalLen))
+	head = binary.BigEndian.AppendUint32(head, uint32(headerLen))
+	head = append(head, header...)
+	buffers := net.Buffers{head}
+	if payloadLen > 0 {
+		buffers = append(buffers, payload)
 	}
 
 	timeout := conn.writeTimeout

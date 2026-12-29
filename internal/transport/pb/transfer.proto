@@ -8,6 +8,7 @@ enum Protocol {
   VERSION_UNSPECIFIED = 0;
   VERSION_V1 = 1;
   VERSION_V2 = 2;
+  VERSION_V3 = 3;
 }
 
 enum MessageType {
@@ -59,7 +60,8 @@ message Message {
 }
 
 message Hello {
-  string id = 1;
+  reserved 1; // the ID, which now comes from the key of the device
+
   string name = 2;
   int32 port = 3;
   string version = 4;

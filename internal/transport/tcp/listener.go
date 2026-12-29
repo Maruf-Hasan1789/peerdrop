@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 )
 
 // maxPendingHandshakes bounds how many incoming connections may be in the
@@ -20,16 +21,19 @@ type Listener struct {
 	OnIncompatible func(*IncompatibleError)
 
 	listener net.Listener
+	identity *identity.Identity
 }
 
-func NewListener() (*Listener, error) {
+// NewListener listens on a free port. Connections are encrypted with the key
+// of id.
+func NewListener(id *identity.Identity) (*Listener, error) {
 	listener, err := net.Listen("tcp", ":0")
 
 	if err != nil {
 		return nil, err
 	}
 
-	return &Listener{listener: listener}, nil
+	return &Listener{listener: listener, identity: id}, nil
 }
 
 // Serve accepts connections until the listener is closed. Each connection
@@ -70,7 +74,7 @@ func (listener *Listener) Serve(ctx context.Context, self func() discovery.Peer,
 
 		go func() {
 			selfPeer := self()
-			conn, err := acceptHandshake(ctx, raw, &selfPeer)
+			conn, err := acceptHandshake(ctx, raw, listener.identity, &selfPeer)
 			<-pending
 			if err != nil {
 				slog.Warn("hello failed", "from", raw.RemoteAddr(), "err", err)
@@ -85,21 +89,21 @@ func (listener *Listener) Serve(ctx context.Context, self func() discovery.Peer,
 	}
 }
 
-// acceptHandshake runs the inbound hello exchange on raw. On failure the
+// acceptHandshake encrypts raw and runs the inbound hello exchange. On failure the
 // connection is closed and the hello error is returned.
-func acceptHandshake(ctx context.Context, raw net.Conn, selfPeer *discovery.Peer) (Connection, error) {
+func acceptHandshake(ctx context.Context, raw net.Conn, id *identity.Identity, selfPeer *discovery.Peer) (Connection, error) {
 	setKeepAlive(raw)
 	tcpConnection := &tcpConnection{
 		conn: raw,
 		role: inbound,
 	}
 
-	if err := handshake(ctx, tcpConnection, selfPeer); err != nil {
+	if err := handshake(ctx, tcpConnection, id, selfPeer, ""); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
 
-	return NewTCPConnection(raw, tcpConnection.peer, inbound), nil
+	return tcpConnection, nil
 }
 
 // Close stops the listener; Serve then returns.
