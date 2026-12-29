@@ -47,6 +47,7 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 * ⏱ Speed and time remaining, with cancel and resume
 * 📂 Open received files, or show them in their folder
 * 💾 A warning before accepting more than fits on the disk
+* 🔔 System notifications for requests and finished transfers
 * 📴 Works without internet
 * 🖥 Cross-platform support (Windows, Linux)
 * 🧩 Minimal and intuitive UI
@@ -163,7 +164,7 @@ If you want to run PeerDrop locally for development or contribute to the project
 ### Install Wails (if not installed)
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.7
 ```
 
 Verify installation:

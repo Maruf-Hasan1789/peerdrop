@@ -13,7 +13,7 @@ Make sure you have installed:
 ### Install Wails (if not installed)
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.7
 ```
 
 Verify installation:
