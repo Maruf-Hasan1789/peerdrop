@@ -154,7 +154,7 @@ func TestDeclinedItemsAreRecordedAsDeclined(t *testing.T) {
 		os.WriteFile(p, []byte("hello"), 0644)
 		paths = append(paths, p)
 	}
-	go func() { _ = sender.SendFileToPeer("receiver-id", paths) }()
+	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), paths) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
 		Mode:  pb.PermissionMode_PERMISSION_MODE_PARTIAL,

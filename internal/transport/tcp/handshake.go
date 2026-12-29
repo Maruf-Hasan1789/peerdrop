@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	"google.golang.org/protobuf/proto"
 )
@@ -21,12 +22,42 @@ func (e *IncompatibleError) Error() string {
 	return fmt.Sprintf("version mismatch: peer has %q, this device %q", e.Peer.Version, e.SelfVersion)
 }
 
-// handshake exchanges hellos and fills in conn.peer. Both sides always send
-// theirs, so that each learns the other's version if they do not match.
-func handshake(ctx context.Context, conn *tcpConnection, self *discovery.Peer) error {
-	_ = conn.conn.SetDeadline(time.Now().Add(30 * time.Second))
-	defer conn.conn.SetDeadline(time.Time{})
+// handshake encrypts conn, exchanges hellos and fills in conn.peer. wantID is
+// the device this one means to reach; empty accepts any.
+func handshake(ctx context.Context, conn *tcpConnection, id *identity.Identity, self *discovery.Peer, wantID string) error {
+	raw := conn.conn
+	_ = raw.SetDeadline(time.Now().Add(30 * time.Second))
+	defer raw.SetDeadline(time.Time{})
 
+	if conn.role == inbound {
+		peeked, encrypted, err := peek(raw)
+		if err != nil {
+			return err
+		}
+		if !encrypted {
+			return refuseOldVersion(ctx, peeked, self)
+		}
+		conn.conn = peeked
+	}
+	secured, peerID, err := secure(ctx, conn.conn, id, conn.role)
+	if err != nil {
+		return err
+	}
+	if wantID != "" && peerID != wantID {
+		return fmt.Errorf("%w: %s instead of %s", ErrWrongDevice, peerID, wantID)
+	}
+	conn.conn = secured
+	if err := exchangeHello(ctx, conn, self); err != nil {
+		return err
+	}
+	conn.peer.ID = peerID
+	slog.Info("connected", "peer", conn.peer.Name, "peerId", peerID)
+	return nil
+}
+
+// exchangeHello fills in what the peer says about itself. Both sides always
+// send theirs, so that each learns the other's version if they do not match.
+func exchangeHello(ctx context.Context, conn *tcpConnection, self *discovery.Peer) error {
 	if conn.role == outbound {
 		if err := sendHello(ctx, conn, self); err != nil {
 			return err
@@ -43,7 +74,6 @@ func handshake(ctx context.Context, conn *tcpConnection, self *discovery.Peer) e
 	}
 
 	conn.peer = discovery.Peer{
-		ID:       hello.GetId(),
 		Name:     hello.GetName(),
 		Port:     int(hello.GetPort()),
 		Version:  hello.GetVersion(),
@@ -52,13 +82,11 @@ func handshake(ctx context.Context, conn *tcpConnection, self *discovery.Peer) e
 	if conn.peer.Version != self.Version {
 		return &IncompatibleError{Peer: conn.peer, SelfVersion: self.Version}
 	}
-	slog.Info("connected", "peer", conn.peer.Name, "peerId", conn.peer.ID)
 	return nil
 }
 
 func sendHello(ctx context.Context, conn Connection, peer *discovery.Peer) error {
 	hello := &pb.Hello{
-		Id:       peer.ID,
 		Name:     peer.Name,
 		Port:     int32(peer.Port),
 		Version:  peer.Version,

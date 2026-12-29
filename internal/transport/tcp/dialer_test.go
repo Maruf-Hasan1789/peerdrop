@@ -11,13 +11,13 @@ import (
 
 func TestDialFindsTheAddressThatWorks(t *testing.T) {
 	l, _, got, _ := startServer(t)
-	target := discovery.Peer{ID: "server", Port: l.GetPort(), Version: "1", Addresses: []net.IP{
+	target := discovery.Peer{ID: serverKey.ID(), Port: l.GetPort(), Version: "1", Addresses: []net.IP{
 		net.ParseIP("192.0.2.1"),   // reserved for documentation: never answers
 		net.ParseIP("2001:db8::1"), // likewise
 		net.ParseIP("127.0.0.1"),
 	}}
 	start := time.Now()
-	conn, err := (&Dialer{}).Dial(context.Background(), target, &discovery.Peer{ID: "client", Version: "1"})
+	conn, err := (&Dialer{Identity: clientKey}).Dial(context.Background(), target, &discovery.Peer{ID: "client", Version: "1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +40,8 @@ func TestDialGivesUpWhenNothingAnswers(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close() // nothing listens here now
-	_, err = (&Dialer{}).Dial(context.Background(),
-		discovery.Peer{Port: port, Addresses: []net.IP{net.ParseIP("127.0.0.1")}}, &discovery.Peer{})
+	_, err = (&Dialer{Identity: clientKey}).Dial(context.Background(),
+		discovery.Peer{ID: serverKey.ID(), Port: port, Addresses: []net.IP{net.ParseIP("127.0.0.1")}}, &discovery.Peer{})
 	if err == nil {
 		t.Fatal("connected to nothing")
 	}

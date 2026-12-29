@@ -64,7 +64,7 @@ func (snd *sender) offer(transferId string, paths []string) error {
 		totalSize += r.GetSize()
 	}
 	err := s.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V2),
+		Version: int32(pb.Protocol_VERSION_V3),
 		Type:    pb.MessageType_MESSAGE_TYPE_HANDSHAKE,
 		Id:      transferId,
 		Payload: &pb.Message_Handshake{Handshake: &pb.Handshake{
@@ -292,7 +292,7 @@ func (snd *sender) sendFile(item Item, meta *pb.FileMeta, path string, offset in
 	err = forEachChunk(f, meta.GetSize()-offset, snd.chunkSize, func(o int64, data []byte) error {
 		hash.Write(data)
 		err := snd.session.Send(&pb.Message{
-			Version: int32(pb.Protocol_VERSION_V2),
+			Version: int32(pb.Protocol_VERSION_V3),
 			Type:    pb.MessageType_MESSAGE_TYPE_CHUNK,
 			Id:      item.TransferID,
 			Payload: &pb.Message_Chunk{Chunk: &pb.Chunk{RootId: item.ID, FileId: meta.GetId(), Offset: offset + o}},
@@ -310,7 +310,7 @@ func (snd *sender) sendFile(item Item, meta *pb.FileMeta, path string, offset in
 
 func (snd *sender) sendDone(item Item, fileId string, sum []byte) error {
 	err := snd.session.Send(&pb.Message{
-		Version: int32(pb.Protocol_VERSION_V2),
+		Version: int32(pb.Protocol_VERSION_V3),
 		Type:    pb.MessageType_MESSAGE_TYPE_DONE,
 		Id:      item.TransferID,
 		Payload: &pb.Message_Done{Done: &pb.FileDone{RootId: item.ID, FileId: fileId, Sha256: sum}},

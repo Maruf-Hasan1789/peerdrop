@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
@@ -22,6 +23,7 @@ import (
 type App struct {
 	ctx                context.Context
 	discovery          *discovery.Discovery
+	identity           *identity.Identity
 	settings           *Settings // guarded by settingsMu
 	settingsMu         sync.Mutex
 	history            history
@@ -57,9 +59,10 @@ type FileReceivePermissionResponse struct {
 	Files map[string]bool   `json:"files"`
 }
 
-func NewApp(d *discovery.Discovery) *App {
+func NewApp(d *discovery.Discovery, id *identity.Identity) *App {
 	return &App{
 		discovery:          d,
+		identity:           id,
 		pendingPermissions: make(map[string]pendingPermission),
 		requestTimeout:     requestTimeout,
 		sessions:           make(map[string]*session.PeerSession),
@@ -219,6 +222,19 @@ func (a *App) OnIncompatiblePeer(e *transport.IncompatibleError) {
 	a.emit("peer-incompatible", map[string]string{"message": updateNeeded(e.Peer, e.SelfVersion).Error()})
 }
 
+// connectError explains why a peer could not be reached.
+func connectError(err error, peer discovery.Peer) error {
+	var incompatible *transport.IncompatibleError
+	switch {
+	case errors.As(err, &incompatible):
+		return updateNeeded(incompatible.Peer, incompatible.SelfVersion)
+	case errors.Is(err, transport.ErrWrongDevice):
+		return userErrorf("Another device answered instead of %s, so nothing was sent. Wait a moment, then try again.", displayName(peer))
+	default:
+		return userErrorf("Couldn't reach %s. Check that both devices are on the same network.", displayName(peer))
+	}
+}
+
 // SendFileToPeer offers files to a peer. Errors are written for the user.
 func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 	slog.Debug("send requested", "peerId", peerId, "items", len(filePaths))
@@ -237,17 +253,13 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 		if peerInfo.Version != self.Version {
 			return updateNeeded(peerInfo, self.Version)
 		}
-		dialer := &transport.Dialer{}
+		dialer := &transport.Dialer{Identity: a.identity}
 
 		conn, err := dialer.Dial(a.ctx, peerInfo, &self)
 
 		if err != nil {
 			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
-			var incompatible *transport.IncompatibleError
-			if errors.As(err, &incompatible) {
-				return updateNeeded(incompatible.Peer, incompatible.SelfVersion)
-			}
-			return userErrorf("Couldn't reach %s. Check that both devices are on the same network.", displayName(peerInfo))
+			return connectError(err, peerInfo)
 		}
 		config := transport2.DefaultConfig()
 

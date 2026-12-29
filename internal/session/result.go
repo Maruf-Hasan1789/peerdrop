@@ -89,7 +89,7 @@ func diskError(err error) error {
 func (s *PeerSession) sendResult(item Item, status pb.RootStatus) {
 	go func() {
 		_ = s.Send(&pb.Message{
-			Version: int32(pb.Protocol_VERSION_V2),
+			Version: int32(pb.Protocol_VERSION_V3),
 			Type:    pb.MessageType_MESSAGE_TYPE_RESULT,
 			Id:      item.TransferID,
 			Payload: &pb.Message_Result{Result: &pb.RootResult{RootId: item.ID, Status: status}},
