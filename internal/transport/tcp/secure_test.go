@@ -62,7 +62,7 @@ func (c *tap) Read(b []byte) (int, error) {
 func TestNothingReadableOnTheNetwork(t *testing.T) {
 	l, self, got, _ := startServer(t)
 	wire := &tap{Conn: dialRaw(t, l)}
-	conn, err := Connect(context.Background(), wire, clientKey, discovery.Peer{Name: "client", UserName: "Mikasa", Version: "1"}, serverKey.ID())
+	conn, err := (&Dialer{Identity: clientKey}).Connect(context.Background(), wire, discovery.Peer{Name: "client", UserName: "Mikasa", Version: "1"}, serverKey.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,5 +242,46 @@ func BenchmarkEncryptedTransfer(b *testing.B) {
 		if err := conn.Send([]byte("header"), chunk); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestConnectionsKnowWhatTheyAreFor(t *testing.T) {
+	l, _, got, _ := startServer(t)
+	target := discovery.Peer{ID: serverKey.ID(), Port: l.GetPort(), Addresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
+	for _, pairing := range []bool{true, false} {
+		conn, err := (&Dialer{Identity: clientKey, Pairing: pairing}).Dial(context.Background(), target, &discovery.Peer{Version: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := <-got
+		if conn.ForPairing() != pairing || server.ForPairing() != pairing {
+			t.Errorf("pairing %v: client says %v, server %v", pairing, conn.ForPairing(), server.ForPairing())
+		}
+		conn.Close()
+		server.Close()
+	}
+}
+
+// A device that knows nothing about pairing must not take it for files.
+func TestPairingNeedsSupport(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	config, err := serverKey.TLSConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			_ = tls.Server(c, config).Handshake()
+		}
+	}()
+	_, err = (&Dialer{Identity: clientKey, Pairing: true}).Dial(context.Background(),
+		discovery.Peer{ID: serverKey.ID(), Port: l.Addr().(*net.TCPAddr).Port, Addresses: []net.IP{net.IPv4(127, 0, 0, 1)}},
+		&discovery.Peer{Version: "1"})
+	if !errors.Is(err, ErrCannotPair) {
+		t.Errorf("err = %v, want ErrCannotPair", err)
 	}
 }

@@ -21,6 +21,7 @@ enum MessageType {
   MESSAGE_TYPE_CONTROL = 5;
   MESSAGE_TYPE_DONE = 6;
   MESSAGE_TYPE_RESULT = 7;
+  MESSAGE_TYPE_PAIRING = 8;
 }
 
 enum ControlAction {
@@ -34,6 +35,13 @@ enum RootEntryType {
   ROOT_ENTRY_TYPE_UNSPECIFIED = 0;
   ROOT_ENTRY_TYPE_FILE = 1;
   ROOT_ENTRY_TYPE_DIRECTORY = 2;
+}
+
+enum PairingAnswer {
+  PAIRING_ANSWER_UNSPECIFIED = 0;
+  PAIRING_ANSWER_CONFIRMED = 1; // the user says that the codes match
+  PAIRING_ANSWER_REJECTED = 2;
+  PAIRING_ANSWER_BUSY = 3; // already pairing with someone
 }
 
 enum PermissionMode {
@@ -56,6 +64,7 @@ message Message {
     Control control = 10;
     FileDone done = 11;
     RootResult result = 12;
+    Pairing pairing = 13;
   }
 }
 
@@ -66,6 +75,14 @@ message Hello {
   int32 port = 3;
   string version = 4;
   string user_name = 5;
+}
+
+// Pairing is the only message on a connection opened for pairing. Each one
+// has exactly one of these fields.
+message Pairing {
+  bytes commitment = 1;
+  bytes nonce = 2;
+  PairingAnswer answer = 3;
 }
 
 message Handshake {

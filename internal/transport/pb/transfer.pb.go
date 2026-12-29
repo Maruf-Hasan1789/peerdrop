@@ -83,6 +83,7 @@ const (
 	MessageType_MESSAGE_TYPE_CONTROL     MessageType = 5
 	MessageType_MESSAGE_TYPE_DONE        MessageType = 6
 	MessageType_MESSAGE_TYPE_RESULT      MessageType = 7
+	MessageType_MESSAGE_TYPE_PAIRING     MessageType = 8
 )
 
 // Enum value maps for MessageType.
@@ -95,6 +96,7 @@ var (
 		5: "MESSAGE_TYPE_CONTROL",
 		6: "MESSAGE_TYPE_DONE",
 		7: "MESSAGE_TYPE_RESULT",
+		8: "MESSAGE_TYPE_PAIRING",
 	}
 	MessageType_value = map[string]int32{
 		"MESSAGE_TYPE_UNSPECIFIED": 0,
@@ -104,6 +106,7 @@ var (
 		"MESSAGE_TYPE_CONTROL":     5,
 		"MESSAGE_TYPE_DONE":        6,
 		"MESSAGE_TYPE_RESULT":      7,
+		"MESSAGE_TYPE_PAIRING":     8,
 	}
 )
 
@@ -229,6 +232,58 @@ func (RootEntryType) EnumDescriptor() ([]byte, []int) {
 	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{3}
 }
 
+type PairingAnswer int32
+
+const (
+	PairingAnswer_PAIRING_ANSWER_UNSPECIFIED PairingAnswer = 0
+	PairingAnswer_PAIRING_ANSWER_CONFIRMED   PairingAnswer = 1 // the user says that the codes match
+	PairingAnswer_PAIRING_ANSWER_REJECTED    PairingAnswer = 2
+	PairingAnswer_PAIRING_ANSWER_BUSY        PairingAnswer = 3 // already pairing with someone
+)
+
+// Enum value maps for PairingAnswer.
+var (
+	PairingAnswer_name = map[int32]string{
+		0: "PAIRING_ANSWER_UNSPECIFIED",
+		1: "PAIRING_ANSWER_CONFIRMED",
+		2: "PAIRING_ANSWER_REJECTED",
+		3: "PAIRING_ANSWER_BUSY",
+	}
+	PairingAnswer_value = map[string]int32{
+		"PAIRING_ANSWER_UNSPECIFIED": 0,
+		"PAIRING_ANSWER_CONFIRMED":   1,
+		"PAIRING_ANSWER_REJECTED":    2,
+		"PAIRING_ANSWER_BUSY":        3,
+	}
+)
+
+func (x PairingAnswer) Enum() *PairingAnswer {
+	p := new(PairingAnswer)
+	*p = x
+	return p
+}
+
+func (x PairingAnswer) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PairingAnswer) Descriptor() protoreflect.EnumDescriptor {
+	return file_internal_transport_pb_transfer_proto_enumTypes[4].Descriptor()
+}
+
+func (PairingAnswer) Type() protoreflect.EnumType {
+	return &file_internal_transport_pb_transfer_proto_enumTypes[4]
+}
+
+func (x PairingAnswer) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PairingAnswer.Descriptor instead.
+func (PairingAnswer) EnumDescriptor() ([]byte, []int) {
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{4}
+}
+
 type PermissionMode int32
 
 const (
@@ -265,11 +320,11 @@ func (x PermissionMode) String() string {
 }
 
 func (PermissionMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_internal_transport_pb_transfer_proto_enumTypes[4].Descriptor()
+	return file_internal_transport_pb_transfer_proto_enumTypes[5].Descriptor()
 }
 
 func (PermissionMode) Type() protoreflect.EnumType {
-	return &file_internal_transport_pb_transfer_proto_enumTypes[4]
+	return &file_internal_transport_pb_transfer_proto_enumTypes[5]
 }
 
 func (x PermissionMode) Number() protoreflect.EnumNumber {
@@ -278,7 +333,7 @@ func (x PermissionMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PermissionMode.Descriptor instead.
 func (PermissionMode) EnumDescriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{4}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{5}
 }
 
 type RootStatus int32
@@ -332,11 +387,11 @@ func (x RootStatus) String() string {
 }
 
 func (RootStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_internal_transport_pb_transfer_proto_enumTypes[5].Descriptor()
+	return file_internal_transport_pb_transfer_proto_enumTypes[6].Descriptor()
 }
 
 func (RootStatus) Type() protoreflect.EnumType {
-	return &file_internal_transport_pb_transfer_proto_enumTypes[5]
+	return &file_internal_transport_pb_transfer_proto_enumTypes[6]
 }
 
 func (x RootStatus) Number() protoreflect.EnumNumber {
@@ -345,7 +400,7 @@ func (x RootStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RootStatus.Descriptor instead.
 func (RootStatus) EnumDescriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{5}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{6}
 }
 
 type Message struct {
@@ -362,6 +417,7 @@ type Message struct {
 	//	*Message_Control
 	//	*Message_Done
 	//	*Message_Result
+	//	*Message_Pairing
 	Payload       isMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -486,6 +542,15 @@ func (x *Message) GetResult() *RootResult {
 	return nil
 }
 
+func (x *Message) GetPairing() *Pairing {
+	if x != nil {
+		if x, ok := x.Payload.(*Message_Pairing); ok {
+			return x.Pairing
+		}
+	}
+	return nil
+}
+
 type isMessage_Payload interface {
 	isMessage_Payload()
 }
@@ -514,6 +579,10 @@ type Message_Result struct {
 	Result *RootResult `protobuf:"bytes,12,opt,name=result,proto3,oneof"`
 }
 
+type Message_Pairing struct {
+	Pairing *Pairing `protobuf:"bytes,13,opt,name=pairing,proto3,oneof"`
+}
+
 func (*Message_Hello) isMessage_Payload() {}
 
 func (*Message_Handshake) isMessage_Payload() {}
@@ -525,6 +594,8 @@ func (*Message_Control) isMessage_Payload() {}
 func (*Message_Done) isMessage_Payload() {}
 
 func (*Message_Result) isMessage_Payload() {}
+
+func (*Message_Pairing) isMessage_Payload() {}
 
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -594,6 +665,68 @@ func (x *Hello) GetUserName() string {
 	return ""
 }
 
+// Pairing is the only message on a connection opened for pairing. Each one
+// has exactly one of these fields.
+type Pairing struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Commitment    []byte                 `protobuf:"bytes,1,opt,name=commitment,proto3" json:"commitment,omitempty"`
+	Nonce         []byte                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Answer        PairingAnswer          `protobuf:"varint,3,opt,name=answer,proto3,enum=transport.PairingAnswer" json:"answer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Pairing) Reset() {
+	*x = Pairing{}
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Pairing) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Pairing) ProtoMessage() {}
+
+func (x *Pairing) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Pairing.ProtoReflect.Descriptor instead.
+func (*Pairing) Descriptor() ([]byte, []int) {
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Pairing) GetCommitment() []byte {
+	if x != nil {
+		return x.Commitment
+	}
+	return nil
+}
+
+func (x *Pairing) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *Pairing) GetAnswer() PairingAnswer {
+	if x != nil {
+		return x.Answer
+	}
+	return PairingAnswer_PAIRING_ANSWER_UNSPECIFIED
+}
+
 type Handshake struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Roots         []*RootEntry           `protobuf:"bytes,1,rep,name=roots,proto3" json:"roots,omitempty"`
@@ -605,7 +738,7 @@ type Handshake struct {
 
 func (x *Handshake) Reset() {
 	*x = Handshake{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[2]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -617,7 +750,7 @@ func (x *Handshake) String() string {
 func (*Handshake) ProtoMessage() {}
 
 func (x *Handshake) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[2]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -630,7 +763,7 @@ func (x *Handshake) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Handshake.ProtoReflect.Descriptor instead.
 func (*Handshake) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{2}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Handshake) GetRoots() []*RootEntry {
@@ -667,7 +800,7 @@ type RootEntry struct {
 
 func (x *RootEntry) Reset() {
 	*x = RootEntry{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[3]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -679,7 +812,7 @@ func (x *RootEntry) String() string {
 func (*RootEntry) ProtoMessage() {}
 
 func (x *RootEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[3]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -692,7 +825,7 @@ func (x *RootEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RootEntry.ProtoReflect.Descriptor instead.
 func (*RootEntry) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{3}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RootEntry) GetId() string {
@@ -742,7 +875,7 @@ type FileMeta struct {
 
 func (x *FileMeta) Reset() {
 	*x = FileMeta{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[4]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -754,7 +887,7 @@ func (x *FileMeta) String() string {
 func (*FileMeta) ProtoMessage() {}
 
 func (x *FileMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[4]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -767,7 +900,7 @@ func (x *FileMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileMeta.ProtoReflect.Descriptor instead.
 func (*FileMeta) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{4}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FileMeta) GetId() string {
@@ -811,7 +944,7 @@ type Chunk struct {
 
 func (x *Chunk) Reset() {
 	*x = Chunk{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[5]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +956,7 @@ func (x *Chunk) String() string {
 func (*Chunk) ProtoMessage() {}
 
 func (x *Chunk) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[5]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +969,7 @@ func (x *Chunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chunk.ProtoReflect.Descriptor instead.
 func (*Chunk) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{5}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Chunk) GetRootId() string {
@@ -873,7 +1006,7 @@ type FileDone struct {
 
 func (x *FileDone) Reset() {
 	*x = FileDone{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[6]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -885,7 +1018,7 @@ func (x *FileDone) String() string {
 func (*FileDone) ProtoMessage() {}
 
 func (x *FileDone) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[6]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -898,7 +1031,7 @@ func (x *FileDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDone.ProtoReflect.Descriptor instead.
 func (*FileDone) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{6}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FileDone) GetRootId() string {
@@ -934,7 +1067,7 @@ type RootResult struct {
 
 func (x *RootResult) Reset() {
 	*x = RootResult{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[7]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -946,7 +1079,7 @@ func (x *RootResult) String() string {
 func (*RootResult) ProtoMessage() {}
 
 func (x *RootResult) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[7]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -959,7 +1092,7 @@ func (x *RootResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RootResult.ProtoReflect.Descriptor instead.
 func (*RootResult) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{7}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RootResult) GetRootId() string {
@@ -990,7 +1123,7 @@ type Control struct {
 
 func (x *Control) Reset() {
 	*x = Control{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[8]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1002,7 +1135,7 @@ func (x *Control) String() string {
 func (*Control) ProtoMessage() {}
 
 func (x *Control) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[8]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1015,7 +1148,7 @@ func (x *Control) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Control.ProtoReflect.Descriptor instead.
 func (*Control) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{8}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Control) GetAction() ControlAction {
@@ -1056,7 +1189,7 @@ type FileControl struct {
 
 func (x *FileControl) Reset() {
 	*x = FileControl{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[9]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1068,7 +1201,7 @@ func (x *FileControl) String() string {
 func (*FileControl) ProtoMessage() {}
 
 func (x *FileControl) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[9]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1081,7 +1214,7 @@ func (x *FileControl) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileControl.ProtoReflect.Descriptor instead.
 func (*FileControl) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{9}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FileControl) GetFileId() string {
@@ -1109,7 +1242,7 @@ type FileProgress struct {
 
 func (x *FileProgress) Reset() {
 	*x = FileProgress{}
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1121,7 +1254,7 @@ func (x *FileProgress) String() string {
 func (*FileProgress) ProtoMessage() {}
 
 func (x *FileProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_transport_pb_transfer_proto_msgTypes[10]
+	mi := &file_internal_transport_pb_transfer_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1134,7 +1267,7 @@ func (x *FileProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileProgress.ProtoReflect.Descriptor instead.
 func (*FileProgress) Descriptor() ([]byte, []int) {
-	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{10}
+	return file_internal_transport_pb_transfer_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FileProgress) GetFileId() string {
@@ -1162,7 +1295,7 @@ var File_internal_transport_pb_transfer_proto protoreflect.FileDescriptor
 
 const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\n" +
-	"$internal/transport/pb/transfer.proto\x12\ttransport\"\x9f\x03\n" +
+	"$internal/transport/pb/transfer.proto\x12\ttransport\"\xcf\x03\n" +
 	"\aMessage\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x05R\aversion\x12*\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x16.transport.MessageTypeR\x04type\x12\x0e\n" +
@@ -1175,13 +1308,20 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\acontrol\x18\n" +
 	" \x01(\v2\x12.transport.ControlH\x00R\acontrol\x12)\n" +
 	"\x04done\x18\v \x01(\v2\x13.transport.FileDoneH\x00R\x04done\x12/\n" +
-	"\x06result\x18\f \x01(\v2\x15.transport.RootResultH\x00R\x06resultB\t\n" +
+	"\x06result\x18\f \x01(\v2\x15.transport.RootResultH\x00R\x06result\x12.\n" +
+	"\apairing\x18\r \x01(\v2\x12.transport.PairingH\x00R\apairingB\t\n" +
 	"\apayload\"l\n" +
 	"\x05Hello\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\x05R\x04port\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12\x1b\n" +
-	"\tuser_name\x18\x05 \x01(\tR\buserNameJ\x04\b\x01\x10\x02\"u\n" +
+	"\tuser_name\x18\x05 \x01(\tR\buserNameJ\x04\b\x01\x10\x02\"q\n" +
+	"\aPairing\x12\x1e\n" +
+	"\n" +
+	"commitment\x18\x01 \x01(\fR\n" +
+	"commitment\x12\x14\n" +
+	"\x05nonce\x18\x02 \x01(\fR\x05nonce\x120\n" +
+	"\x06answer\x18\x03 \x01(\x0e2\x18.transport.PairingAnswerR\x06answer\"u\n" +
 	"\tHandshake\x12*\n" +
 	"\x05roots\x18\x01 \x03(\v2\x14.transport.RootEntryR\x05roots\x12\x1d\n" +
 	"\n" +
@@ -1230,7 +1370,7 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\n" +
 	"VERSION_V2\x10\x02\x12\x0e\n" +
 	"\n" +
-	"VERSION_V3\x10\x03*\xc7\x01\n" +
+	"VERSION_V3\x10\x03*\xe1\x01\n" +
 	"\vMessageType\x12\x1c\n" +
 	"\x18MESSAGE_TYPE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12MESSAGE_TYPE_HELLO\x10\x01\x12\x1a\n" +
@@ -1238,14 +1378,20 @@ const file_internal_transport_pb_transfer_proto_rawDesc = "" +
 	"\x12MESSAGE_TYPE_CHUNK\x10\x03\x12\x18\n" +
 	"\x14MESSAGE_TYPE_CONTROL\x10\x05\x12\x15\n" +
 	"\x11MESSAGE_TYPE_DONE\x10\x06\x12\x17\n" +
-	"\x13MESSAGE_TYPE_RESULT\x10\a\"\x04\b\x04\x10\x04*W\n" +
+	"\x13MESSAGE_TYPE_RESULT\x10\a\x12\x18\n" +
+	"\x14MESSAGE_TYPE_PAIRING\x10\b\"\x04\b\x04\x10\x04*W\n" +
 	"\rControlAction\x12\x1e\n" +
 	"\x1aCONTROL_ACTION_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCONTROL_ACTION_HANDSHAKE_ACK\x10\x01\"\x04\b\x02\x10\x04*i\n" +
 	"\rRootEntryType\x12\x1f\n" +
 	"\x1bROOT_ENTRY_TYPE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ROOT_ENTRY_TYPE_FILE\x10\x01\x12\x1d\n" +
-	"\x19ROOT_ENTRY_TYPE_DIRECTORY\x10\x02*\x81\x01\n" +
+	"\x19ROOT_ENTRY_TYPE_DIRECTORY\x10\x02*\x83\x01\n" +
+	"\rPairingAnswer\x12\x1e\n" +
+	"\x1aPAIRING_ANSWER_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18PAIRING_ANSWER_CONFIRMED\x10\x01\x12\x1b\n" +
+	"\x17PAIRING_ANSWER_REJECTED\x10\x02\x12\x17\n" +
+	"\x13PAIRING_ANSWER_BUSY\x10\x03*\x81\x01\n" +
 	"\x0ePermissionMode\x12\x1f\n" +
 	"\x1bPERMISSION_MODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PERMISSION_MODE_NONE\x10\x01\x12\x1b\n" +
@@ -1273,48 +1419,52 @@ func file_internal_transport_pb_transfer_proto_rawDescGZIP() []byte {
 	return file_internal_transport_pb_transfer_proto_rawDescData
 }
 
-var file_internal_transport_pb_transfer_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_internal_transport_pb_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_internal_transport_pb_transfer_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_internal_transport_pb_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_internal_transport_pb_transfer_proto_goTypes = []any{
 	(Protocol)(0),        // 0: transport.Protocol
 	(MessageType)(0),     // 1: transport.MessageType
 	(ControlAction)(0),   // 2: transport.ControlAction
 	(RootEntryType)(0),   // 3: transport.RootEntryType
-	(PermissionMode)(0),  // 4: transport.PermissionMode
-	(RootStatus)(0),      // 5: transport.RootStatus
-	(*Message)(nil),      // 6: transport.Message
-	(*Hello)(nil),        // 7: transport.Hello
-	(*Handshake)(nil),    // 8: transport.Handshake
-	(*RootEntry)(nil),    // 9: transport.RootEntry
-	(*FileMeta)(nil),     // 10: transport.FileMeta
-	(*Chunk)(nil),        // 11: transport.Chunk
-	(*FileDone)(nil),     // 12: transport.FileDone
-	(*RootResult)(nil),   // 13: transport.RootResult
-	(*Control)(nil),      // 14: transport.Control
-	(*FileControl)(nil),  // 15: transport.FileControl
-	(*FileProgress)(nil), // 16: transport.FileProgress
+	(PairingAnswer)(0),   // 4: transport.PairingAnswer
+	(PermissionMode)(0),  // 5: transport.PermissionMode
+	(RootStatus)(0),      // 6: transport.RootStatus
+	(*Message)(nil),      // 7: transport.Message
+	(*Hello)(nil),        // 8: transport.Hello
+	(*Pairing)(nil),      // 9: transport.Pairing
+	(*Handshake)(nil),    // 10: transport.Handshake
+	(*RootEntry)(nil),    // 11: transport.RootEntry
+	(*FileMeta)(nil),     // 12: transport.FileMeta
+	(*Chunk)(nil),        // 13: transport.Chunk
+	(*FileDone)(nil),     // 14: transport.FileDone
+	(*RootResult)(nil),   // 15: transport.RootResult
+	(*Control)(nil),      // 16: transport.Control
+	(*FileControl)(nil),  // 17: transport.FileControl
+	(*FileProgress)(nil), // 18: transport.FileProgress
 }
 var file_internal_transport_pb_transfer_proto_depIdxs = []int32{
 	1,  // 0: transport.Message.type:type_name -> transport.MessageType
-	7,  // 1: transport.Message.hello:type_name -> transport.Hello
-	8,  // 2: transport.Message.handshake:type_name -> transport.Handshake
-	11, // 3: transport.Message.chunk:type_name -> transport.Chunk
-	14, // 4: transport.Message.control:type_name -> transport.Control
-	12, // 5: transport.Message.done:type_name -> transport.FileDone
-	13, // 6: transport.Message.result:type_name -> transport.RootResult
-	9,  // 7: transport.Handshake.roots:type_name -> transport.RootEntry
-	3,  // 8: transport.RootEntry.type:type_name -> transport.RootEntryType
-	10, // 9: transport.RootEntry.files:type_name -> transport.FileMeta
-	5,  // 10: transport.RootResult.status:type_name -> transport.RootStatus
-	2,  // 11: transport.Control.action:type_name -> transport.ControlAction
-	15, // 12: transport.Control.files:type_name -> transport.FileControl
-	4,  // 13: transport.Control.mode:type_name -> transport.PermissionMode
-	16, // 14: transport.Control.resume:type_name -> transport.FileProgress
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	8,  // 1: transport.Message.hello:type_name -> transport.Hello
+	10, // 2: transport.Message.handshake:type_name -> transport.Handshake
+	13, // 3: transport.Message.chunk:type_name -> transport.Chunk
+	16, // 4: transport.Message.control:type_name -> transport.Control
+	14, // 5: transport.Message.done:type_name -> transport.FileDone
+	15, // 6: transport.Message.result:type_name -> transport.RootResult
+	9,  // 7: transport.Message.pairing:type_name -> transport.Pairing
+	4,  // 8: transport.Pairing.answer:type_name -> transport.PairingAnswer
+	11, // 9: transport.Handshake.roots:type_name -> transport.RootEntry
+	3,  // 10: transport.RootEntry.type:type_name -> transport.RootEntryType
+	12, // 11: transport.RootEntry.files:type_name -> transport.FileMeta
+	6,  // 12: transport.RootResult.status:type_name -> transport.RootStatus
+	2,  // 13: transport.Control.action:type_name -> transport.ControlAction
+	17, // 14: transport.Control.files:type_name -> transport.FileControl
+	5,  // 15: transport.Control.mode:type_name -> transport.PermissionMode
+	18, // 16: transport.Control.resume:type_name -> transport.FileProgress
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_internal_transport_pb_transfer_proto_init() }
@@ -1329,14 +1479,15 @@ func file_internal_transport_pb_transfer_proto_init() {
 		(*Message_Control)(nil),
 		(*Message_Done)(nil),
 		(*Message_Result)(nil),
+		(*Message_Pairing)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_transport_pb_transfer_proto_rawDesc), len(file_internal_transport_pb_transfer_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   11,
+			NumEnums:      7,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
