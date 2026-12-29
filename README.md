@@ -43,7 +43,11 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 * 🌐 Automatic peer discovery using **mDNS**
 * 🔒 Encrypted transfers (TLS 1.3)
 * 🤝 Pairing with a 6-digit code, and trusted devices
-* 📁 Multiple file selection
+* 📁 Send several files and folders at once
+* ⏱ Speed and time remaining, with cancel and resume
+* 📂 Open received files, or show them in their folder
+* 💾 A warning before accepting more than fits on the disk
+* 📴 Works without internet
 * 🖥 Cross-platform support (Windows, Linux)
 * 🧩 Minimal and intuitive UI
 
