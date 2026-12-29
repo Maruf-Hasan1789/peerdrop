@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 )
 
 type Settings struct {
@@ -61,6 +63,16 @@ func LoadOrCreateSettings() (*Settings, error) {
 	}
 
 	return settings, nil
+}
+
+// LoadIdentity returns the permanent key of this device, creating it on the
+// first start.
+func LoadIdentity() (*identity.Identity, error) {
+	settingsFile, err := getSettingsFilePath()
+	if err != nil {
+		return nil, err
+	}
+	return identity.Load(filepath.Join(filepath.Dir(*settingsFile), "device_key.pem"))
 }
 
 func getHostUserName() string {

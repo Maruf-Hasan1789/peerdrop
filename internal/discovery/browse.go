@@ -71,7 +71,7 @@ func (d *Discovery) Run(ctx context.Context) {
 }
 
 func announce(self Peer, ifaces []net.Interface) (*zeroconf.Server, error) {
-	text := []string{"version=" + self.Version, "user_name=" + self.UserName}
+	text := []string{"id=" + self.ID, "version=" + self.Version, "user_name=" + self.UserName}
 	return zeroconf.Register(self.Name, serviceType, serviceDomain, self.Port, text, ifaces)
 }
 
