@@ -3,6 +3,7 @@
 package discovery
 
 import (
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ type Discovery struct {
 	peers     map[string]*knownPeer
 	observers []PeerObserver
 	renamed   chan struct{} // signals Run to announce the new name
+
+	warnedCopy bool // about another device with this ID
 }
 
 type knownPeer struct {
@@ -109,7 +112,13 @@ func (d *Discovery) AddObserver(observer PeerObserver) {
 func (d *Discovery) seen(p Peer, now time.Time) {
 	d.mu.Lock()
 	if p.ID == d.self.ID {
+		other := p.Name != d.self.Name && !d.warnedCopy
+		d.warnedCopy = d.warnedCopy || other
 		d.mu.Unlock()
+		if other {
+			// Happens after copying a user folder to a new computer.
+			slog.Warn("another device announces the ID of this one, and is not listed", "name", p.Name)
+		}
 		return
 	}
 	known, ok := d.peers[p.ID]

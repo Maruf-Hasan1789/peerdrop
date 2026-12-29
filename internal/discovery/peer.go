@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/utils"
 	"github.com/grandcat/zeroconf"
 )
@@ -76,52 +77,52 @@ func (p Peer) OlderThan(version string) bool {
 }
 
 func NewPeerFromEntry(e *zeroconf.ServiceEntry) Peer {
-	userName := parseUserName(e.Text)
-
-	if len(userName) == 0 {
+	userName := textValue(e.Text, "user_name=")
+	if userName == "" {
 		userName = e.Instance
 	}
+	version := textValue(e.Text, "version=")
+	if version == "" {
+		version = "unknown"
+	}
+	// Anyone can announce any ID. It is only proven when connecting.
+	id := textValue(e.Text, "id=")
+	if !identity.ValidID(id) {
+		id = legacyID(e.Instance + e.Service + e.Domain)
+	}
 	return Peer{
-		ID:        peerID(e.Instance + e.Service + e.Domain),
+		ID:        id,
 		Name:      e.Instance,
 		Addresses: append(e.AddrIPv4, e.AddrIPv6...),
 		Port:      e.Port,
-		Version:   parseVersion(e.Text),
+		Version:   version,
 		UserName:  userName,
 	}
 }
 
-func parseUserName(text []string) string {
+// textValue returns what follows prefix in the announced text records.
+func textValue(text []string, prefix string) string {
 	for _, t := range text {
-		if strings.HasPrefix(t, "user_name=") {
-			return strings.TrimPrefix(t, "user_name=")
+		if v, ok := strings.CutPrefix(t, prefix); ok {
+			return v
 		}
 	}
-
 	return ""
 }
 
-func peerID(instanceName string) string {
+// legacyID lists devices with a version that has no permanent key yet. It
+// never equals the ID of a key.
+func legacyID(instanceName string) string {
 	h := sha1.Sum([]byte(instanceName))
-
 	return hex.EncodeToString(h[:8])
 }
 
-func parseVersion(txt []string) string {
-	for _, t := range txt {
-		if strings.HasPrefix(t, "version=") {
-			return strings.TrimPrefix(t, "version=")
-		}
-	}
-
-	return "unknown"
-}
-
-func GetSelfPeer(port int) Peer {
+// GetSelfPeer describes this device. id comes from its identity.
+func GetSelfPeer(id string, port int) Peer {
 	instanceName := fmt.Sprintf("peerdrop-%s", utils.GetHostname())
 
 	return Peer{
-		ID:        peerID(instanceName + serviceType + serviceDomain),
+		ID:        id,
 		Name:      instanceName,
 		Addresses: utils.GetLocalIps(),
 		Port:      port,

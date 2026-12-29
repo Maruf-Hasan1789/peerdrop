@@ -53,7 +53,12 @@ func main() {
 		fatal("cannot load settings", err)
 	}
 
-	d := discovery.New(discovery.GetSelfPeer(port))
+	self, err := app.LoadIdentity()
+	if err != nil {
+		fatal("cannot load the device key", err)
+	}
+
+	d := discovery.New(discovery.GetSelfPeer(self.ID(), port))
 	d.SetUserName(settings.UserName)
 	wailsApp := app.NewApp(d)
 	d.AddObserver(wailsApp)

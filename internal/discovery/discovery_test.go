@@ -9,6 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
+	"github.com/grandcat/zeroconf"
 )
 
 type log struct {
@@ -109,7 +112,11 @@ func TestOnRealNetwork(t *testing.T) {
 	}
 	before := runtime.NumGoroutine()
 	device := func(name string, port int) (*Discovery, func()) {
-		d := New(Peer{ID: peerID(name + serviceType + serviceDomain), Name: name, UserName: name, Port: port, Version: "1"})
+		self, err := identity.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := New(Peer{ID: self.ID(), Name: name, UserName: name, Port: port, Version: "1"})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		go func() { d.Run(ctx); close(done) }()
@@ -150,4 +157,25 @@ func TestOnRealNetwork(t *testing.T) {
 	}
 	stopA()
 	waitFor("cleaned up", 3*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+}
+
+func TestAnnouncedID(t *testing.T) {
+	entry := func(text ...string) *zeroconf.ServiceEntry {
+		e := zeroconf.NewServiceEntry("peerdrop-host", serviceType, serviceDomain)
+		e.Text = text
+		return e
+	}
+	const id = "00112233445566778899aabbccddeeff"
+	p := NewPeerFromEntry(entry("version=3", "user_name=a=b", "id="+id))
+	if p.ID != id || p.Version != "3" || p.UserName != "a=b" {
+		t.Errorf("read as %+v", p)
+	}
+	// Older versions announce none, but must be listed as needing an update.
+	old := NewPeerFromEntry(entry("version=1"))
+	if old.ID == "" || identity.ValidID(old.ID) || old.UserName != "peerdrop-host" {
+		t.Errorf("an old version was read as %+v", old)
+	}
+	if bad := NewPeerFromEntry(entry("id=<script>")); bad.ID != old.ID {
+		t.Errorf("accepted the ID %q", bad.ID)
+	}
 }
