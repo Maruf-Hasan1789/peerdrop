@@ -145,6 +145,7 @@ folderPicker.addEventListener("click", async () => {
 
 const SECTION_COPY = {
     general: ["General", "Appearance, identity and how you receive files"],
+    devices: ["Trusted devices", "Devices you have paired with"],
     about: ["About", "Version, credits and support"],
 };
 

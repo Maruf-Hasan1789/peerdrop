@@ -69,6 +69,15 @@ function showPermissionPopup(sender) {
     document.getElementById("permission-message").textContent =
         `${formatBytes(totalBytes)} in total · untick anything you don't want`;
 
+    const trust = document.getElementById("permission-trust");
+    const [icon, text, tone] = sender.trusted
+        ? ["verified_user", "Trusted device", "is-trusted"]
+        : sender.lookalike
+            ? ["warning", "Same name as a device you trust, but a different device.", "is-warning"]
+            : ["help", "Not verified. Anyone on your network can use this name.", ""];
+    trust.className = `trust-line ${tone}`;
+    trust.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">${icon}</span><span>${text}</span>`;
+
     // One checkbox per file, all ticked by default
     fileList.innerHTML = "";
     files.forEach(file => {

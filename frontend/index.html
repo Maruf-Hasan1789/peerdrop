@@ -82,6 +82,7 @@
                     </span>
                     <span id="selected-peer-name" class="recipient-name">No device selected</span>
                     <span id="selected-peer-status" class="recipient-status">Pick one from Nearby devices</span>
+                    <button type="button" id="pair-btn" class="recipient-pair" title="Compare a code with this device to trust it" hidden>Pair</button>
                     <button type="button" id="clear-selection" class="recipient-clear" style="display: none;"
                             aria-label="Clear selection" title="Clear selection">
                         <span class="material-symbols-outlined">close</span>
@@ -200,6 +201,10 @@
                 <span class="material-symbols-outlined">tune</span>
                 <span>General</span>
             </button>
+            <button type="button" class="modal-nav-item" data-section="devices">
+                <span class="material-symbols-outlined">verified_user</span>
+                <span>Trusted devices</span>
+            </button>
             <button type="button" class="modal-nav-item" data-section="about" id="nav-about">
                 <span class="material-symbols-outlined">info</span>
                 <span>About</span>
@@ -280,6 +285,18 @@
                                 <button type="button" id="folderPicker" class="btn-secondary-pd">Change…</button>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Trusted devices -->
+                <div id="settings-devices" class="settings-section">
+                    <div id="trusted-list" class="settings-group" hidden>
+                        <!-- Rows inserted by trust.js -->
+                    </div>
+                    <div id="trusted-empty" class="history-empty">
+                        <span class="material-symbols-outlined">verified_user</span>
+                        <p class="empty-title">No trusted devices yet</p>
+                        <p class="empty-hint">Select a device in the main window, then choose Pair.</p>
                     </div>
                 </div>
 
@@ -386,6 +403,32 @@
     </div>
 </div>
 
+<!-- Pairing (must be answered: not dismissible) -->
+<div id="pairing-modal" class="modal-overlay">
+    <div class="modal modal-pairing" role="alertdialog" aria-modal="true" aria-labelledby="pairing-title" aria-describedby="pairing-code pairing-question">
+        <header class="request-header">
+            <div class="peer-avatar request-avatar" id="pairing-avatar" aria-hidden="true"></div>
+            <div class="modal-heading">
+                <h2 class="modal-title" id="pairing-title">Pair</h2>
+                <p class="modal-subtitle">Compare this code with the other screen</p>
+            </div>
+        </header>
+        <p id="pairing-lookalike" class="trust-line is-warning" hidden>
+            <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+            <span>Same name as a device you trust, but a different device.</span>
+        </p>
+        <div class="pairing-body">
+            <p id="pairing-code" class="pairing-code"></p>
+            <p id="pairing-question" class="pairing-hint">Does the other device show the same code? If not, cancel: someone may be in between.</p>
+            <p id="pairing-waiting" class="pairing-hint" role="status" hidden></p>
+        </div>
+        <footer class="modal-footer">
+            <button type="button" class="btn-secondary-pd" id="pairing-cancel">Cancel</button>
+            <button type="button" class="btn-primary-pd" id="pairing-confirm">Codes match</button>
+        </footer>
+    </div>
+</div>
+
 <!-- Incoming file request (must be answered: not dismissible) -->
 <div id="permission-modal" class="modal-overlay">
     <div class="modal modal-request" role="alertdialog" aria-modal="true" aria-labelledby="permission-title" aria-describedby="permission-message">
@@ -396,6 +439,8 @@
                 <p class="modal-subtitle" id="permission-message"></p>
             </div>
         </header>
+
+        <p id="permission-trust" class="trust-line"></p>
 
         <div class="request-toolbar">
             <label class="check-row">
