@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -44,19 +45,41 @@ func describeRoot(path string) (*pb.RootEntry, error) {
 	}
 
 	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%q is not a file or folder", path)
+		}
 		root.Type = pb.RootEntryType_ROOT_ENTRY_TYPE_FILE
 		add(root.Name, info)
 		return root, nil
 	}
 
 	root.Type = pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY
-	err = filepath.Walk(path, func(p string, info os.FileInfo, err error) error {
+	// Walk does not follow links, not even for the folder itself.
+	top := path
+	if link, err := os.Lstat(path); err == nil && link.Mode()&os.ModeSymlink != 0 {
+		if top, err = filepath.EvalSymlinks(path); err != nil {
+			return nil, err
+		}
+	}
+	err = filepath.Walk(top, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel(path, p)
+		rel, err := filepath.Rel(top, p)
 		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Offer the file it points to, with the size of that file.
+			if info, err = os.Stat(p); err != nil {
+				slog.Warn("skipping broken link", "path", p, "err", err)
+				return nil
+			}
+		}
+		if !info.Mode().IsRegular() {
+			// Links to folders can go in circles; the rest has no content.
+			slog.Warn("skipping something that is not a file", "path", p, "type", info.Mode().Type())
+			return nil
 		}
 		add(rel, info)
 		return nil
