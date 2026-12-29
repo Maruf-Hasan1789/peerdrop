@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/app"
@@ -14,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed all:frontend/dist
@@ -73,6 +75,8 @@ func main() {
 	discoveryCtx, stopDiscovery := context.WithCancel(context.Background())
 	discoveryDone := make(chan struct{})
 
+	var enableNotifications sync.Once
+
 	err = wails.Run(&options.App{
 		Title: "PeerDrop",
 		// Fits on a small laptop screen, with room for the task bar.
@@ -89,8 +93,13 @@ func main() {
 				d.Run(discoveryCtx)
 			}()
 		},
-		OnShutdown: func(context.Context) {
+		OnDomReady: func(ctx context.Context) {
+			// Again after a reload, but permission is needed only once.
+			enableNotifications.Do(func() { go wailsApp.EnableNotifications(ctx) })
+		},
+		OnShutdown: func(ctx context.Context) {
 			wailsApp.Shutdown()
+			runtime.CleanupNotifications(ctx)
 			// Give discovery a moment to say goodbye to the network.
 			stopDiscovery()
 			select {
