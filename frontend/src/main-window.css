@@ -1076,7 +1076,8 @@ button { font-family: inherit; color: inherit; }
 .row-dismiss:hover { background: rgba(var(--pd-ink-rgb), 0.08); color: var(--pd-text); }
 .row-dismiss .material-symbols-outlined { font-size: 18px; }
 .row-dismiss:disabled { opacity: 0.4; cursor: default; }
-.cancel-all { height: 28px; padding: 0 10px; margin-left: auto; }
+.transfers-actions { display: flex; gap: 4px; margin-left: auto; }
+.transfers-actions .btn-ghost-pd { height: 28px; padding: 0 10px; }
 
 .transfers-empty {
     display: flex;

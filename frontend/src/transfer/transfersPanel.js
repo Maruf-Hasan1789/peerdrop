@@ -1,5 +1,6 @@
 import {CancelTransfer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, formatBytes} from "../utils/utils";
+import {savedButtonsHtml} from "./saved";
 import {describeProgress, RateMeter} from "./rate";
 
 const body = document.getElementById("transfers-body");
@@ -14,6 +15,7 @@ const sendCount = document.getElementById("send-file-count");
 const receiveCount = document.getElementById("receive-count");
 const failedCount = document.getElementById("failed-count");
 const cancelAllBtn = document.getElementById("cancel-all");
+const clearDoneBtn = document.getElementById("clear-done");
 const tabs = document.querySelectorAll(".transfers-panel .tab");
 
 const EMPTY_COPY = {
@@ -118,6 +120,20 @@ export function markRowDone(row) {
     refreshTransfersPanel();
 }
 
+/** Keeps a received item listed, with buttons to open it, until dismissed. */
+export function markRowSaved(row, {savedId, openable, file}) {
+    if (!row) return;
+    markRowDone(row);
+    const label = row.querySelector(".file-label"); // it may have been numbered
+    label.textContent = label.title = file;
+    row.querySelector(".dir-tag").lastChild.textContent = "Received";
+    row.insertAdjacentHTML("beforeend", savedButtonsHtml(savedId, openable, file));
+    const dismiss = rowButton("", "close", `Remove ${file} from this list`);
+    dismiss.addEventListener("click", () => removeRowAnimated(row));
+    row.appendChild(dismiss);
+    refreshTransfersPanel();
+}
+
 /** Fades a finished row out, then removes it. */
 export function removeRowAnimated(row, onRemoved) {
     if (!row) return;
@@ -181,6 +197,7 @@ export function refreshTransfersPanel() {
     failedCount.textContent = nFailed;
     allCount.textContent = nSend + nReceive + nFailed;
     failedCount.classList.toggle("has-items", nFailed > 0);
+    clearDoneBtn.hidden = receiveList.querySelectorAll(".is-done:not(.is-leaving)").length < 2;
     cancelAllBtn.hidden = body.querySelectorAll(".row-cancel").length < 2;
 
     const filter = body.dataset.filter;
@@ -193,6 +210,11 @@ export function refreshTransfersPanel() {
     emptyEl.hidden = visible > 0;
     [emptyTitle.textContent, emptyHint.textContent] = EMPTY_COPY[filter];
 }
+
+clearDoneBtn.addEventListener("click", () => {
+    receiveList.querySelectorAll(".is-done").forEach(row => removeRowAnimated(row));
+    refreshTransfersPanel();
+});
 
 cancelAllBtn.addEventListener("click", () => {
     body.querySelectorAll(".row-cancel:not(:disabled)").forEach(btn => btn.click());
