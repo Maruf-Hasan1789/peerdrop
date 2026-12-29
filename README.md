@@ -41,11 +41,12 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 
 * ⚡ Fast file transfer over local network (No Http)
 * 🌐 Automatic peer discovery using **mDNS**
+* 🔒 Encrypted transfers (TLS 1.3)
 * 📁 Multiple file selection
 * 🖥 Cross-platform support (Windows, Linux)
 * 🧩 Minimal and intuitive UI
 
-> **Note:** Encryption is **not yet implemented**. Transfers occur only over the local network. Avoid untrusted networks.
+> **Note:** Transfers are encrypted, but devices can't be **verified** yet: anyone on the network can pick any display name. On networks you don't trust, check with the other person before you send or accept something.
 
 ---
 
@@ -62,9 +63,9 @@ Download the latest pre-built releases here:
 |-----------------------------------|-------------------------------------------------|
 | **Backend Language**              | Go                                              |
 | **Desktop / UI Framework**        | Wails v2 (Vanilla JS + CSS)                     |
-| **Networking Protocol**           | TCP                                             |
+| **Networking Protocol**           | TLS 1.3 over TCP                                |
 | **Metadata Serialization**        | Protocol Buffers (used exclusively for headers) |
-| **File Transfer Method**          | Raw byte streaming over TCP                     |
+| **File Transfer Method**          | Raw byte streaming over TLS                     |
 | **Concurrency Model**             | Goroutines and channels                         |
 | **Peer Discovery**                | mDNS on local network                           |
 | **Build & Dependency Management** | Go modules + Wails build system                 |
@@ -73,7 +74,7 @@ Download the latest pre-built releases here:
 > PeerDrop uses a **hybrid transfer design**:
 >
 > * **Protobuf** handles metadata, handshake, and control messages for structured communication.
-> * **Raw TCP bytes** are used for transferring file chunks efficiently, reducing serialization overhead for large files.
+> * **Raw bytes** are used for transferring file chunks efficiently, reducing serialization overhead for large files.
 
 
 ## 🛠 Installation
