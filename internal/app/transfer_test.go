@@ -331,6 +331,13 @@ func TestCancelTransfer(t *testing.T) {
 	path := bigFile(t)
 
 	id := begin(t, sender, receiver, senderUI, receiverUI, path)
+	total := strconv.Itoa(40 << 20)
+	progress := senderUI.wait(t, "transfer-progress")
+	wantFields(t, "transfer-progress", progress, map[string]string{"id": id, "total": total})
+	if sent, _ := strconv.Atoi(progress.(map[string]string)["sent"]); sent <= 0 || sent >= 40<<20 {
+		t.Errorf("progress says %d bytes are sent", sent)
+	}
+	wantFields(t, "receiving-progress", receiverUI.wait(t, "receiving-progress"), map[string]string{"id": id, "totalBytes": total})
 	sender.CancelTransfer(id)
 	wantFields(t, "transfer-failed", senderUI.wait(t, "transfer-failed"), map[string]string{"id": id, "cancelled": "here"})
 	wantFields(t, "receiving-failed", receiverUI.wait(t, "receiving-failed"), map[string]string{

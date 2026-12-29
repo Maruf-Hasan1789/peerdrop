@@ -114,7 +114,7 @@ func (e outgoingEvents) SendStarted(s *session.PeerSession, item session.Item) {
 
 func (e outgoingEvents) SendProgress(s *session.PeerSession, item session.Item, sent, total int64) {
 	payload := sendPayload(s, item, "file")
-	payload["progress"] = strconv.FormatFloat(float64(sent)/float64(total), 'f', 4, 64)
+	payload["sent"], payload["total"] = strconv.FormatInt(sent, 10), strconv.FormatInt(total, 10)
 	e.app.emit("transfer-progress", payload)
 }
 
