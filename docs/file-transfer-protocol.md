@@ -128,7 +128,9 @@ learns the other's version. If the versions differ, both close the connection.
 
 The receiver checks the whole offer before showing it: sizes must add up, names
 and paths must be safe, and neither the transfer ID nor a root ID may have been
-used before on this connection. The answer accepts all roots, some, or none.
+used before on this connection. The request also shows if the items do not fit on
+the disk; then the user is asked even if files are normally accepted without asking.
+The answer accepts all roots, some, or none.
 
 A receiver declines after 2 minutes without an answer. A sender gives up a
 little later.
@@ -184,7 +186,8 @@ and modification times.
 
 An item is received as `<name>.peerdrop-part` in the download folder, and renamed
 when it is complete. If the name is taken, it becomes `<name> (1)` and so on;
-nothing is ever replaced. A failed transfer removes only what it created.
+nothing is ever replaced. The app then remembers where it is under an ID of its own, so
+that a sender cannot decide what "Open" opens. A failed transfer removes only what it created.
 
 If the connection is lost, the item is kept for an hour so that it can be resumed.
 It is removed when the app exits.
