@@ -259,7 +259,10 @@ export function clearReceiverSelection() {
     document.getElementById("receiver-select").value = "";
 
     document.getElementById("selected-peer-name").textContent = "No device selected";
-    document.getElementById("selected-peer-status").textContent = "Pick one from Nearby devices";
+    const status = document.getElementById("selected-peer-status");
+    status.textContent = "Pick one from Nearby devices";
+    status.classList.remove("is-trusted", "is-warning");
+    document.getElementById("pair-btn").hidden = true;
     const avatar = document.getElementById("selected-peer-avatar");
     if (avatar) {
         avatar.removeAttribute("style");

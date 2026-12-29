@@ -500,6 +500,28 @@ button { font-family: inherit; color: inherit; }
 
 .recipient-chip.active .recipient-status { padding-right: 0; }
 
+.peer-meta.is-trusted,
+.recipient-status.is-trusted { color: var(--pd-success-text); }
+.peer-meta.is-warning,
+.recipient-status.is-warning { color: var(--pd-danger-text); }
+
+.recipient-pair {
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--pd-accent-soft);
+    color: var(--pd-accent-text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.recipient-pair[hidden] { display: none; }
+.recipient-pair:hover { background: rgba(var(--pd-accent-rgb), 0.24); }
+.recipient-pair:disabled { opacity: 0.5; cursor: default; }
+
 .recipient-clear {
     display: grid;
     place-items: center;

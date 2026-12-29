@@ -1,11 +1,13 @@
 import {EventsOn} from "../../wailsjs/runtime";
 import {ListPeers} from "../../wailsjs/go/app/App";
 import {clearReceiverSelection, receiverSelect} from "../transfer/sender";
+import {startPairing} from "./trust";
 import {escapeHtml, hueOf, initialsOf} from "../utils/utils";
 
 const peerListEl = document.getElementById("peer-list");
 const activePeerCount = document.getElementById("active-peer-count");
 const peerListEmpty = document.getElementById("peer-list-empty");
+const pairBtn = document.getElementById("pair-btn");
 const refreshBtn = document.getElementById("refresh-connected-peer-btn");
 
 EventsOn("peer-connected", (peer) => {
@@ -42,9 +44,21 @@ export async function fetchPeers() {
         peersMap.clear();
         peers.forEach(peer => peersMap.set(peer.id, peer));
         updatePeerListUI();
+        const selected = peersMap.get(receiverSelect.value);
+        if (selected) renderSelectedPeer(selected);
     } catch (err) {
         console.error("Failed to fetch peers:", err);
     }
+}
+
+EventsOn("trust-changed", fetchPeers);
+
+/** What the user should know about a device, in a few words. */
+function peerStatus(peer) {
+    if (peer.compatible === false) return "Needs a PeerDrop update";
+    if (peer.trusted) return "Trusted";
+    if (peer.lookalike) return "Same name, not trusted";
+    return "Not verified";
 }
 
 // Update the DOM
@@ -71,7 +85,7 @@ export function updatePeerListUI() {
             </div>
             <div class="peer-info">
                 <span class="peer-name">${escapeHtml(peer.user_name || 'Peer')}</span>
-                <span class="peer-meta">${peer.compatible === false ? "Needs a PeerDrop update" : `Online · Port ${escapeHtml(String(peer.port))}`}</span>
+                <span class="peer-meta${peer.trusted ? " is-trusted" : peer.lookalike ? " is-warning" : ""}">${peerStatus(peer)}</span>
             </div>
             <span class="peer-check material-symbols-outlined" aria-hidden="true">check_circle</span>
         `;
@@ -99,7 +113,11 @@ function renderSelectedPeer(peer) {
     receiverSelect.value = peer.id;
 
     document.getElementById("selected-peer-name").textContent = peer.user_name || "Peer";
-    document.getElementById("selected-peer-status").textContent = `Port ${peer.port}`;
+    const status = document.getElementById("selected-peer-status");
+    status.textContent = peerStatus(peer);
+    status.classList.toggle("is-trusted", !!peer.trusted);
+    status.classList.toggle("is-warning", !!peer.lookalike);
+    pairBtn.hidden = peer.trusted || peer.compatible === false;
 
     const avatar = document.getElementById("selected-peer-avatar");
     avatar.setAttribute("style", avatarStyle(peer));
@@ -113,6 +131,11 @@ function renderSelectedPeer(peer) {
 
 document.addEventListener("DOMContentLoaded", () => {
     refreshBtn?.addEventListener("click", fetchPeers);
+    pairBtn.addEventListener("click", async () => {
+        pairBtn.disabled = true;
+        await startPairing(receiverSelect.value);
+        pairBtn.disabled = false;
+    });
 });
 
 updatePeerListUI();
