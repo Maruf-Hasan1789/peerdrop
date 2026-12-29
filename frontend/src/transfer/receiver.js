@@ -162,12 +162,15 @@ function showPermissionPopup(sender) {
     };
     declineBtn.onclick = () => finalizeAndSend(PermissionMode.None);
 
-    // Bring the window forward so the request isn't missed
-    try {
-        WindowUnminimise();
-        WindowShow();
-    } catch (e) {
-        console.warn("Could not focus window", e);
+    // Without a system notification, bring the window forward so the request
+    // isn't missed
+    if (!sender.notified) {
+        try {
+            WindowUnminimise();
+            WindowShow();
+        } catch (e) {
+            console.warn("Could not focus window", e);
+        }
     }
     openModal(modal, {focus: "#allow-btn"});
 }

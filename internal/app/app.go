@@ -46,6 +46,13 @@ type App struct {
 	// partials keeps interrupted downloads for resuming.
 	partials *session.Partials
 
+	// notifyMu guards these. notifier is nil without permission to notify.
+	notifyMu      sync.Mutex
+	notifier      notifier
+	unfocused     bool
+	outcomes      []outcome // ended, but not announced yet
+	outcomesTimer *time.Timer
+
 	// saved holds where received items are, by the ID given to them here. The
 	// history has them too, but it can be cleared.
 	saved sync.Map
@@ -303,6 +310,7 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 	err := peerSession.SendToPeer(transferId, filePaths)
 	if errors.Is(err, session.ErrNoAnswer) {
 		slog.Info("no answer to the offer", "peerId", peerId, "transferId", transferId)
+		a.notify(uuid.NewString(), "No answer from "+displayName(peerSession.GetPeerInfo()), "Nobody accepted the files.")
 		a.emit("transfer-unanswered", map[string]string{"peerId": peerId, "transferId": transferId})
 		return nil
 	}
@@ -465,6 +473,9 @@ func (a *App) takeRequest(transferId string) (pendingPermission, bool) {
 	defer a.mu.Unlock()
 	request, ok := a.pendingPermissions[transferId]
 	delete(a.pendingPermissions, transferId)
+	if ok {
+		a.requestAnswered(transferId)
+	}
 	return request, ok
 }
 

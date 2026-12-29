@@ -25,6 +25,10 @@ type SenderInfo struct {
 
 	// FreeSpace is the room left for downloads in bytes, or -1 if unknown.
 	FreeSpace int64 `json:"free_space"`
+
+	// Notified means that the user gets a system notification about this, so
+	// the window need not come to the front.
+	Notified bool `json:"notified"`
 }
 
 // Discovery knows this device and the peers currently on the network.

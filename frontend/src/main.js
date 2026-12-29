@@ -1,5 +1,6 @@
 import "./core/peerList";
 import "./core/modal";
+import "./core/focus";
 import "./core/settings";
 import "./core/theme";
 import "./core/trust";

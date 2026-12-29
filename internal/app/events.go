@@ -11,6 +11,7 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/domain"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
+	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -48,6 +49,7 @@ func (a *App) dropRequests(s *session.PeerSession) {
 	}
 	a.mu.Unlock()
 	for id, request := range gone {
+		a.requestAnswered(id)
 		a.requestGone(id, request, "disconnected")
 	}
 }
@@ -124,6 +126,7 @@ func (e outgoingEvents) SendCompleted(s *session.PeerSession, item session.Item)
 	peer := s.GetPeerInfo()
 	slog.Info("sent", "name", item.Name, "peerId", peer.ID)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, statusCompleted)
+	e.app.itemFinished(&outcome{name: item.Name, peer: displayName(peer), sending: true})
 	e.app.emit("transfer-complete", sendPayload(s, item, "file"))
 }
 
@@ -132,6 +135,7 @@ func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, er
 	peer := s.GetPeerInfo()
 	slog.Warn("sending failed", "name", item.Name, "peerId", peer.ID, "err", err)
 	status, reason, cancelled := failure(err, peer, true)
+	e.app.itemFailed(outcome{name: item.Name, peer: displayName(peer), sending: true, reason: reason}, cancelled)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, status)
 	payload := sendPayload(s, item, "file")
 	payload["reason"], payload["cancelled"] = reason, cancelled
@@ -146,6 +150,7 @@ func (e outgoingEvents) SendDeclined(s *session.PeerSession, transferId string, 
 		names = append(names, r.GetName())
 		e.app.record(peer, transferId, r.GetName(), directionSent, statusDeclined)
 	}
+	e.app.notify(uuid.NewString(), displayName(peer)+" declined the files", itemCount(len(names)))
 	e.app.emit("transfer-permission-denied", map[string]interface{}{
 		"peerId":     peer.ID,
 		"transferId": transferId,
@@ -172,8 +177,10 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 	slog.Info("files offered", "peerId", peer.ID, "transferId", transferId, "items", len(roots), "bytes", totalSize)
 
 	var files []domain.FileMetadata
+	var names []string
 	need := totalSize
 	for _, r := range roots {
+		names = append(names, r.GetName())
 		received := s.Received(r)
 		need -= received
 		files = append(files, domain.FileMetadata{
@@ -206,6 +213,7 @@ func (e incomingEvents) FilesOffered(s *session.PeerSession, transferId string, 
 			Trusted:    trusted,
 			Lookalike:  a.trusted.Lookalike(peer.ID, peer.UserName),
 			FreeSpace:  free,
+			Notified:   a.notifyRequest(transferId, peer, names),
 		})
 		return
 	}
@@ -239,6 +247,7 @@ func (e incomingEvents) ReceiveCompleted(s *session.PeerSession, item session.It
 	peer := s.GetPeerInfo()
 	slog.Info("received", "name", item.Name, "peerId", peer.ID)
 	savedId := e.app.recordSaved(peer, item)
+	e.app.itemFinished(&outcome{name: filepath.Base(item.Path), peer: displayName(peer)})
 	e.app.emit("file-received", map[string]interface{}{
 		"id":       item.ID,
 		"file":     filepath.Base(item.Path), // it may have been numbered
@@ -257,6 +266,7 @@ func (e incomingEvents) ReceiveFailed(s *session.PeerSession, item session.Item,
 	peer := s.GetPeerInfo()
 	slog.Warn("receiving failed", "name", item.Name, "peerId", peer.ID, "err", err)
 	status, reason, cancelled := failure(err, peer, false)
+	e.app.itemFailed(outcome{name: item.Name, peer: displayName(peer), reason: reason}, cancelled)
 	e.app.record(peer, item.TransferID, item.Name, directionReceived, status)
 	e.app.emit("receiving-failed", map[string]interface{}{
 		"peerId":    peer.ID,
