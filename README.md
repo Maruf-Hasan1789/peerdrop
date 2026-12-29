@@ -42,11 +42,12 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 * ⚡ Fast file transfer over local network (No Http)
 * 🌐 Automatic peer discovery using **mDNS**
 * 🔒 Encrypted transfers (TLS 1.3)
+* 🤝 Pairing with a 6-digit code, and trusted devices
 * 📁 Multiple file selection
 * 🖥 Cross-platform support (Windows, Linux)
 * 🧩 Minimal and intuitive UI
 
-> **Note:** Transfers are encrypted, but devices can't be **verified** yet: anyone on the network can pick any display name. On networks you don't trust, check with the other person before you send or accept something.
+> **Note:** Anyone on the network can pick any display name. To be sure who you are sending to, **pair** the devices: select one, choose **Pair**, and compare the 6-digit code on both screens.
 
 ---
 
