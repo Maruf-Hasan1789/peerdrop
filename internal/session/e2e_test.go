@@ -224,13 +224,15 @@ func TestFolderIsReportedOnce(t *testing.T) {
 func TestEmptyFilesAndFoldersArrive(t *testing.T) {
 	files := map[string][]byte{"empty.txt": nil, "Mix/empty.txt": nil, "Mix/full.txt": randomBytes(1, 100)}
 	src := writeFiles(t, files)
-	os.Mkdir(filepath.Join(src, "Nothing"), 0755)
+	os.MkdirAll(filepath.Join(src, "Nothing"), 0755)
+	os.MkdirAll(filepath.Join(src, "Mix", "sub", "hollow"), 0755)
+	os.MkdirAll(filepath.Join(src, "Hollow", "a", "b"), 0755)
 	sender, receiver := connectPeers(t, nil)
 	start(sender, receiver)
 
-	send(t, sender, "t1", src, "empty.txt", "Mix", "Nothing")
-	sender.waitFor("sent empty.txt", "sent Mix", "sent Nothing")
-	expectFiles(t, receiver, files, "Mix/", "Nothing/")
+	send(t, sender, "t1", src, "empty.txt", "Mix", "Nothing", "Hollow")
+	sender.waitFor("sent empty.txt", "sent Mix", "sent Nothing", "sent Hollow")
+	expectFiles(t, receiver, files, "Mix/", "Mix/sub/", "Mix/sub/hollow/", "Nothing/", "Hollow/", "Hollow/a/", "Hollow/a/b/")
 }
 
 // flipConn damages one byte of the first large write.

@@ -96,7 +96,9 @@ A peer that breaks these limits is disconnected:
 | `RootResult` | Both | How an item ended |
 
 A **root** is one item the user picked: a single file, or a folder with
-everything in it.
+everything in it. Folders are implied by the paths of their files; those with
+nothing in them are listed in `empty_folders`. Links to files are sent as those
+files, and links to folders are left out.
 
 ---
 

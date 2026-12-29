@@ -91,6 +91,11 @@ func TestValidateHandshakeRejectsBadOffers(t *testing.T) {
 			h.Roots[0].Type = pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY
 			h.Roots[0].Files[0].Path = "../../escape"
 		},
+		"dir with bad folder": func(h *pb.Handshake) {
+			h.Roots[0].Type = pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY
+			h.Roots[0].EmptyFolders = []string{"ok", "../../escape"}
+		},
+		"file with folders": func(h *pb.Handshake) { h.Roots[0].EmptyFolders = []string{"a"} },
 	}
 	if err := validateHandshake(validOffer()); err != nil {
 		t.Fatalf("valid offer rejected: %v", err)

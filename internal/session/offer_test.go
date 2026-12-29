@@ -35,3 +35,16 @@ func TestLinksInFolder(t *testing.T) {
 		"Shortcut/a.txt": []byte("a"), "Shortcut/link.bin": big,
 	}, "Folder/", "Shortcut/")
 }
+
+// A folder that clashes with a file must not replace it or be replaced.
+func TestEmptyFolderNamedLikeFile(t *testing.T) {
+	entry := dirRoot("Mix")
+	entry.EmptyFolders = []string{"a.txt", "b", "b/c"}
+	dl := t.TempDir()
+	newTestReceiver(t, dl).save(entry, "a.txt", "b/d.txt")
+	for _, want := range []string{"Mix/a.txt/", "Mix/a (1).txt", "Mix/b/c/", "Mix/b/d.txt"} {
+		if _, err := os.Stat(filepath.Join(dl, filepath.FromSlash(want))); err != nil {
+			t.Error(err)
+		}
+	}
+}

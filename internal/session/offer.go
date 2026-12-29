@@ -61,13 +61,20 @@ func describeRoot(path string) (*pb.RootEntry, error) {
 			return nil, err
 		}
 	}
+	var folders []string
+	used := make(map[string]bool) // folders with something in them
 	err = filepath.Walk(top, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil || p == top {
 			return err
 		}
 		rel, err := filepath.Rel(top, p)
 		if err != nil {
 			return err
+		}
+		if info.IsDir() {
+			folders = append(folders, rel)
+			used[filepath.Dir(rel)] = true
+			return nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			// Offer the file it points to, with the size of that file.
@@ -82,10 +89,16 @@ func describeRoot(path string) (*pb.RootEntry, error) {
 			return nil
 		}
 		add(rel, info)
+		used[filepath.Dir(rel)] = true
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, f := range folders {
+		if !used[f] {
+			root.EmptyFolders = append(root.EmptyFolders, f)
+		}
 	}
 	return root, nil
 }

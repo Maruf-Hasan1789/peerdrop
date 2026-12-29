@@ -97,6 +97,7 @@ message RootEntry {
   RootEntryType type = 3;
   repeated FileMeta files = 4;
   int64 size = 5;
+  repeated string empty_folders = 6; // paths of folders with nothing in them
 }
 
 message FileMeta {

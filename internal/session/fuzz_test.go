@@ -76,6 +76,7 @@ func FuzzMessages(f *testing.F) {
 		h.Roots[0].Name, h.Roots[0].Files[0].Path = name, path
 		if dir {
 			h.Roots[0].Type = pb.RootEntryType_ROOT_ENTRY_TYPE_DIRECTORY
+			h.Roots[0].EmptyFolders = []string{path + ".d", "x/y"}
 		}
 		return encode(&pb.Message{Type: pb.MessageType_MESSAGE_TYPE_HANDSHAKE, Id: "t1", Payload: &pb.Message_Handshake{Handshake: h}})
 	}

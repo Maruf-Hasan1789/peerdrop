@@ -112,10 +112,11 @@ func TestResumeFolder(t *testing.T) {
 		"Album/3.jpg": randomBytes(4, 4<<20), "Album/empty": nil,
 	}
 	src := writeFiles(t, files)
+	os.Mkdir(filepath.Join(src, "Album", "hollow"), 0755)
 	partials, dl := interrupted(t, src, 10<<20, "Album")
 	sender, receiver, conn := again(t, src, partials, dl, "Album")
 	sender.waitFor("sent Album")
-	expectFiles(t, receiver, files, "Album/", "Album/2/")
+	expectFiles(t, receiver, files, "Album/", "Album/2/", "Album/hollow/")
 	if n := conn.written.Load(); n > 9<<20 {
 		t.Errorf("sent %d MB again, want about 6", n>>20)
 	}
