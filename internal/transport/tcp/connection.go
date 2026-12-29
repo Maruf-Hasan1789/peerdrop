@@ -47,6 +47,8 @@ type Connection interface {
 	Receive() ([]byte, []byte, error)
 	Close() error
 	PeerInfo() discovery.Peer
+	// ForPairing reports whether this connection is for pairing, not files.
+	ForPairing() bool
 }
 
 type tcpConnection struct {
@@ -54,6 +56,8 @@ type tcpConnection struct {
 	peer discovery.Peer
 	mu   sync.Mutex
 	role connRole
+
+	pairing bool
 
 	writeTimeout time.Duration // 0 means the default
 }
@@ -138,6 +142,10 @@ func (conn *tcpConnection) receive(maxTotal uint32) ([]byte, []byte, error) {
 
 func (conn *tcpConnection) Close() error {
 	return conn.conn.Close()
+}
+
+func (conn *tcpConnection) ForPairing() bool {
+	return conn.pairing
 }
 
 func (conn *tcpConnection) PeerInfo() discovery.Peer {

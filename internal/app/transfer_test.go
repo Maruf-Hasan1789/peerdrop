@@ -103,7 +103,7 @@ func connectAppsVia(t *testing.T, sender, receiver *App, wrap func(net.Conn) net
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := transport.Connect(context.Background(), wrap(raw), sender.identity, sender.discovery.Self(), receiver.identity.ID())
+	conn, err := (&transport.Dialer{Identity: sender.identity}).Connect(context.Background(), wrap(raw), sender.discovery.Self(), receiver.identity.ID())
 	if err != nil {
 		t.Fatal(err)
 	}

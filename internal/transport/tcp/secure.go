@@ -12,28 +12,51 @@ import (
 	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 )
 
+// What a connection is for. TLS agrees on it (ALPN) while encrypting.
+const (
+	protocolTransfer = "peerdrop"
+	protocolPairing  = "peerdrop-pairing"
+)
+
 var (
 	// ErrWrongDevice is returned when another device than the wanted one
 	// answers at its address.
 	ErrWrongDevice = errors.New("another device answered")
 
+	// ErrCannotPair is returned when the peer has a version without pairing.
+	ErrCannotPair = errors.New("the peer does not support pairing")
+
 	errNotEncrypted = errors.New("the peer does not encrypt")
 )
 
-// secure encrypts raw and returns the proven ID of the other device.
-func secure(ctx context.Context, raw net.Conn, id *identity.Identity, role connRole) (net.Conn, string, error) {
+// secure encrypts raw and returns the proven ID of the other device. When
+// connecting, conn.pairing says what for; when accepting, it is filled in.
+func (c *tcpConnection) secure(ctx context.Context, raw net.Conn, id *identity.Identity) (net.Conn, string, error) {
 	config, err := id.TLSConfig()
 	if err != nil {
 		return nil, "", err
 	}
-	conn := tls.Client(raw, config)
-	if role == inbound {
+	var conn *tls.Conn
+	if c.role == inbound {
+		config.NextProtos = []string{protocolTransfer, protocolPairing}
 		conn = tls.Server(raw, config)
+	} else {
+		config.NextProtos = []string{protocolTransfer}
+		if c.pairing {
+			config.NextProtos = []string{protocolPairing}
+		}
+		conn = tls.Client(raw, config)
 	}
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return nil, "", fmt.Errorf("cannot encrypt the connection: %w", err)
 	}
-	peerID, err := identity.PeerID(conn.ConnectionState())
+	state := conn.ConnectionState()
+	if c.role == inbound {
+		c.pairing = state.NegotiatedProtocol == protocolPairing
+	} else if c.pairing && state.NegotiatedProtocol != protocolPairing {
+		return nil, "", ErrCannotPair
+	}
+	peerID, err := identity.PeerID(state)
 	return conn, peerID, err
 }
 

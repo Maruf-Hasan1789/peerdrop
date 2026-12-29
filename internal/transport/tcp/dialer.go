@@ -26,6 +26,8 @@ var ErrNoAddress = errors.New("peer has no address")
 // Dialer connects to other devices as the one with the given identity.
 type Dialer struct {
 	Identity *identity.Identity
+	// Pairing opens connections for pairing instead of files.
+	Pairing bool
 }
 
 // Dial connects to the peer on whichever of its addresses answers first.
@@ -37,19 +39,19 @@ func (dialer *Dialer) Dial(ctx context.Context, peer discovery.Peer, selfPeer *d
 	if err != nil {
 		return nil, err
 	}
-	return Connect(ctx, conn, dialer.Identity, *selfPeer, peer.ID)
+	return dialer.Connect(ctx, conn, *selfPeer, peer.ID)
 }
 
 // Connect encrypts a connection this device opened to peerID and does the
 // hello exchange. It closes the connection if that fails.
-func Connect(ctx context.Context, conn net.Conn, id *identity.Identity, self discovery.Peer, peerID string) (Connection, error) {
+func (dialer *Dialer) Connect(ctx context.Context, conn net.Conn, self discovery.Peer, peerID string) (Connection, error) {
 	if peerID == "" {
 		_ = conn.Close()
 		return nil, ErrWrongDevice // never connect to just anyone
 	}
 	setKeepAlive(conn)
-	tcpConnection := &tcpConnection{conn: conn, role: outbound}
-	if err := handshake(ctx, tcpConnection, id, &self, peerID); err != nil {
+	tcpConnection := &tcpConnection{conn: conn, role: outbound, pairing: dialer.Pairing}
+	if err := handshake(ctx, tcpConnection, dialer.Identity, &self, peerID); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

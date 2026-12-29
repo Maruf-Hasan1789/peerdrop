@@ -39,7 +39,7 @@ func handshake(ctx context.Context, conn *tcpConnection, id *identity.Identity, 
 		}
 		conn.conn = peeked
 	}
-	secured, peerID, err := secure(ctx, conn.conn, id, conn.role)
+	secured, peerID, err := conn.secure(ctx, conn.conn, id)
 	if err != nil {
 		return err
 	}

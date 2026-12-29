@@ -25,6 +25,7 @@ type fakeConn struct{ closed bool }
 func (c *fakeConn) Send([]byte, []byte) error        { return nil }
 func (c *fakeConn) Receive() ([]byte, []byte, error) { select {} }
 func (c *fakeConn) Close() error                     { c.closed = true; return nil }
+func (*fakeConn) ForPairing() bool                   { return false }
 func (c *fakeConn) PeerInfo() discovery.Peer         { return discovery.Peer{Name: "test"} }
 
 func newReceiveSession(t *testing.T, downloads string) (*PeerSession, *fakeConn) {
