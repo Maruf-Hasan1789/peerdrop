@@ -27,7 +27,32 @@ that is not the ID it meant to reach.
 
 This keeps others on the network from reading or changing a transfer, and from
 using the ID of another device. **It does not say who a device belongs to:** anyone
-can announce a device with any display name. See section 7.
+can announce a device with any display name. Pairing answers that.
+
+### Pairing
+
+Two people can check that their devices are talking to each other. Pairing has its
+own connection, chosen with ALPN: `peerdrop-pairing` instead of `peerdrop`. After the
+hello, only `Pairing` messages follow:
+
+```
+A (connects)                                        B
+commitment = hash(both IDs, A's nonce) ─────────►
+      ◄─────────────────────────────────────────── B's nonce
+A's nonce ───────────────────────────────────────►  checks the commitment
+           both show code(both IDs, both nonces)
+CONFIRMED ───────────────────────────────────────►
+      ◄─────────────────────────────────────────── CONFIRMED
+```
+
+The users compare the 6-digit codes. Someone in between has to use their own key with
+each device, which gives two different codes. Because A is bound to its nonce before
+it sees B's, neither side can search for a nonce or key that gives a certain code. An
+attacker is left with a chance of one in a million per attempt.
+
+Each device then remembers the ID of the other in `trusted_devices.json`. Either user
+can cancel (`REJECTED`), and a device that is already pairing answers `BUSY`. Trust is
+kept separately on both devices: removing it on one does not tell the other.
 
 Versions before 3 are not encrypted. Their first byte is always 0, while TLS starts
 with 22. They get an unencrypted hello, so that they learn about the version, and
@@ -176,7 +201,4 @@ It is removed when the app exits.
 
 ## 7. Not yet part of the protocol
 
-- **Pairing.** There is no way yet to check that a device called "Eren" is really
-  Eren's. The receiver is therefore asked before every transfer, also before
-  resuming one.
 - **Resuming after the receiving app was restarted.**
