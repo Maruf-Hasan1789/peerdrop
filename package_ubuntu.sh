@@ -4,7 +4,7 @@ set -e  # Exit immediately on any error
 # Configuration
 APP_NAME="peerdrop"          # Must be lowercase for Debian policy
 APP_BINARY="peerdropApp"     # Actual Wails binary name (from wails.json outputfilename)
-VERSION="0.0.1~beta2"
+VERSION="0.1.0~beta.1"         # Keep in step with productVersion in wails.json
 MAINTAINER="Maruf Hasan <marufhasan212@gmail.com>"
 UPLOADERS=""
 HOMEPAGE="https://github.com/Maruf-Hasan1789/peerdrop"
