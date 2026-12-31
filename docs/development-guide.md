@@ -132,4 +132,9 @@ Go to the main repository and open a **Pull Request** describing your changes.
 2. On a Mac, run `./package_mac.sh beta.1` (leave the label out for a final version). It writes one disk image for Intel and Apple Silicon to `build/release`.
 3. Tag the commit, for example `v0.1.0-beta.1`, and publish a release on GitHub with the packages.
 
-The Mac app has an ad hoc signature, so users have to allow it once in System Settings, and macOS refuses its notifications. Changing that needs a Developer ID certificate from the paid Apple Developer Program, and notarization.
+`package_mac.sh` signs the app and has Apple notarize it, so that macOS opens it without a warning. It needs:
+
+- a **Developer ID Application** certificate with its private key in the keychain, from the paid Apple Developer Program
+- a login for notarization, saved once with `xcrun notarytool store-credentials peerdrop-notary`
+
+To try the packaging without them, run `UNSIGNED=1 ./package_mac.sh test`. Don't publish that image: users would have to allow the app in System Settings, and macOS refuses notifications from it.
