@@ -125,3 +125,11 @@ git push origin feature/your-feature-name
 Go to the main repository and open a **Pull Request** describing your changes.
 
 ---
+
+## Making a release
+
+1. Set `productVersion` in `wails.json`. The About page, the macOS app and the Windows app take it from there. Set it in `package_ubuntu.sh` too.
+2. On a Mac, run `./package_mac.sh beta.1` (leave the label out for a final version). It writes one disk image for Intel and Apple Silicon to `build/release`.
+3. Tag the commit, for example `v0.1.0-beta.1`, and publish a release on GitHub with the packages.
+
+The Mac app has an ad hoc signature, so users have to allow it once in System Settings, and macOS refuses its notifications. Changing that needs a Developer ID certificate from the paid Apple Developer Program, and notarization.
