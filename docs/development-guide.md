@@ -137,4 +137,6 @@ Go to the main repository and open a **Pull Request** describing your changes.
 - a **Developer ID Application** certificate with its private key in the keychain, from the paid Apple Developer Program
 - a login for notarization, saved once with `xcrun notarytool store-credentials peerdrop-notary`
 
-To try the packaging without them, run `UNSIGNED=1 ./package_mac.sh test`. Don't publish that image: users would have to allow the app in System Settings, and macOS refuses notifications from it.
+To try the packaging without them, run `UNSIGNED=1 ./package_mac.sh test`. Don't publish that image: users would have to allow the app in System Settings.
+
+When testing notifications, run the app from a normal folder such as Applications. macOS refuses them without asking for an app in a temporary folder. It also counts quitting before the question is answered as a "no", which can be changed in System Settings → Notifications.
