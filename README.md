@@ -113,27 +113,14 @@ Needs macOS 12 or later, on Intel or Apple Silicon.
 
 1. **Install:** Open the `.dmg` and drag **PeerDrop** to your **Applications** folder. If you have an older version, delete **peerdropApp** from there.
 
-2. **Authorize:**
+2. **Open PeerDrop** from Applications, and confirm that you want to open it.
 
-* Open PeerDrop from Applications
-* When macOS says it can't verify the app, click **Done**
-* Go to **System Settings → Privacy & Security**
-* Scroll to the **Security** section
-* Click **Open Anyway**
-* Enter your password and click **Open**
+3. **Allow access** when macOS asks:
 
-3. **Network Permission**
+* **Local Network:** needed to find other devices and send files
+* **Notifications:** tells you about requests and finished transfers while you use another app
 
-Allow **Local Network access** when prompted.
-This is required for PeerDrop to discover other devices using **mDNS**.
-
-macOS doesn't let apps without an Apple developer signature send notifications. PeerDrop comes to the front instead when someone wants to send you files.
-
-> **TIP:** Advanced users can bypass the security dialog using:
-
-```bash
-sudo xattr -rd com.apple.quarantine /Applications/PeerDrop.app
-```
+If you missed the question about notifications, turn them on in **System Settings → Notifications → PeerDrop**, then restart PeerDrop. Without them, PeerDrop comes to the front when someone wants to send you files.
 
 ---
 
