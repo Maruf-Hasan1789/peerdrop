@@ -328,10 +328,9 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 
 func (a *App) PickFiles() ([]string, error) {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		// No filter: on macOS "*.*" matches nothing, and on Linux it hides
+		// files without an extension.
 		Title: "Select files to send",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "File", Pattern: "*.*"},
-		},
 	})
 
 	if err != nil {
