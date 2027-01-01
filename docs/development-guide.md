@@ -162,3 +162,36 @@ sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 The package works on the Ubuntu version it was built on and newer ones, so build it on the oldest one to support (22.04 at least). It is only for the processor type it was built on.
 
 When testing notifications on a Mac, run the app from a normal folder such as Applications. macOS refuses them without asking for an app in a temporary folder. It also counts quitting before the question is answered as a "no", which can be changed in System Settings → Notifications.
+
+### Snap Store
+
+`snap/snapcraft.yaml` builds the snap. This needs Ubuntu:
+
+```bash
+sudo snap install snapcraft --classic
+sudo snap install lxd && sudo lxd init --auto
+sudo usermod -aG lxd "$USER"   # then log out and in again
+```
+
+Build it and install the result. `--dangerous` is needed because it does not come from the store:
+
+```bash
+snapcraft pack
+sudo snap install --dangerous ./peerdrop_*.snap
+```
+
+A snap runs in a sandbox. `internal/app/snap.go` and `internal/opener/portal.go` contain what the app does differently there. To see what the sandbox blocks, run this while using the app:
+
+```bash
+sudo snap install snappy-debug && sudo snappy-debug
+```
+
+Upload it to the beta channel first, and make it public for everyone once it is tested:
+
+```bash
+snapcraft login
+snapcraft upload --release=beta ./peerdrop_*.snap
+snapcraft release peerdrop <revision> stable
+```
+
+Upload a new snap together with each GitHub release, as devices with different protocol versions cannot exchange files.

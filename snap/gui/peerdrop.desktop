@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=PeerDrop
+Comment=Send files to devices on your network
+Exec=peerdrop
+Icon=${SNAP}/meta/gui/icon.png
+Type=Application
+Terminal=false
+Categories=Network;FileTransfer;
