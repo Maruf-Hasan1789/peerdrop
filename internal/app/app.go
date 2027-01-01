@@ -2,11 +2,9 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
@@ -402,15 +400,7 @@ func (a *App) updateSettings(change func(*Settings)) error {
 	}
 	change(settings)
 
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	settingsFilePath, err := getSettingsFilePath()
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(*settingsFilePath, data, 0600); err != nil {
+	if err := writeSettings(settings); err != nil {
 		slog.Error("cannot write settings", "err", err)
 		return err
 	}
@@ -427,12 +417,24 @@ func (a *App) currentSettings() Settings {
 }
 
 func (a *App) SaveSettings(updatedSettings *Settings) error {
+	folder := updatedSettings.DownloadPath
+	newFolder := folder != a.currentSettings().DownloadPath
+	var folderBookmark []byte
+	if newFolder {
+		var err error
+		if folderBookmark, err = bookmarkFor(folder); err != nil {
+			slog.Error("cannot keep access to the download folder", "err", err)
+			return userErrorf("PeerDrop can't save files in this folder. Please choose another one.")
+		}
+	}
 	err := a.updateSettings(func(s *Settings) {
 		if s.IsPermissionRequiredToSendFiles != updatedSettings.IsPermissionRequiredToSendFiles {
 			// Changing it in Settings is a deliberate choice: no notice needed.
 			s.ReceiveNoticeAnswered = true
 		}
-		s.DownloadPath = updatedSettings.DownloadPath
+		if newFolder {
+			s.DownloadPath, s.DownloadBookmark = folder, folderBookmark
+		}
 		s.UserName = updatedSettings.UserName
 		s.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
 	})

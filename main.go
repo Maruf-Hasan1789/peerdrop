@@ -60,6 +60,8 @@ func main() {
 		fatal("cannot load settings", err)
 	}
 
+	app.RestoreDownloadFolder(settings)
+
 	d := discovery.New(discovery.GetSelfPeer(self.ID(), port))
 	d.SetUserName(settings.UserName)
 	trusted, err := app.LoadTrustedDevices()

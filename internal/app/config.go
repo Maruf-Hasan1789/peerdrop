@@ -21,6 +21,9 @@ type Settings struct {
 	// asked before receiving. Files written before that choice existed lack
 	// it, and those users get a one-time notice if asking is off.
 	ReceiveNoticeAnswered bool `json:"receive_notice_answered"`
+
+	// DownloadBookmark gives the Mac App Store version access to DownloadPath.
+	DownloadBookmark []byte `json:"download_bookmark,omitempty"`
 }
 
 func LoadOrCreateSettings() (*Settings, error) {
@@ -35,7 +38,7 @@ func LoadOrCreateSettings() (*Settings, error) {
 	if _, err = os.Stat(*settingsFile); os.IsNotExist(err) {
 		settings = &Settings{
 			UserName:     getHostUserName(),
-			DownloadPath: filepath.Join(homeDir(), "Downloads"),
+			DownloadPath: defaultDownloadFolder(),
 			// Ask before receiving by default: otherwise anyone on the network
 			// can write files to this disk without the user knowing.
 			IsPermissionRequiredToSendFiles: true,
@@ -112,6 +115,18 @@ func getSettingsFilePath() (*string, error) {
 	settingsFile := filepath.Join(appConfigDir, "settings.json")
 
 	return &settingsFile, nil
+}
+
+func writeSettings(s *Settings) error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	path, err := getSettingsFilePath()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*path, data, 0600)
 }
 
 func readSettingsFile(settingsFile string) (*Settings, error) {
