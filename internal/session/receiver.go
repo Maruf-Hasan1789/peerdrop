@@ -56,6 +56,10 @@ type incomingRoot struct {
 	// created lists every file and folder made for this root, in order, so
 	// a failed transfer removes exactly those.
 	created []string
+
+	// unflushed lists verified files that may not be on the disk yet.
+	unflushed      []string
+	unflushedBytes int64
 }
 
 type incomingFile struct {
@@ -286,24 +290,34 @@ func (rcv *receiver) handleDone(msg *pb.Message) {
 	}
 }
 
-// verify flushes a file to disk and compares its hash.
+// verify compares the hash of a complete file, and flushes now and then.
 func (rcv *receiver) verify(root *incomingRoot, f *incomingFile, sum []byte) error {
 	if err := rcv.open(root, f); err != nil { // an empty file has no chunks
 		return err
 	}
 	f.done = true
-	if err := errors.Join(f.file.Sync(), f.file.Close()); err != nil {
+	if err := f.file.Close(); err != nil {
 		return diskError(err)
 	}
 	if !bytes.Equal(f.hash.Sum(nil), sum) {
 		return fmt.Errorf("%q: %w", f.meta.GetPath(), ErrDamaged)
 	}
 	root.missing--
+	root.unflushed = append(root.unflushed, f.path)
+	root.unflushedBytes += f.meta.GetSize()
+	if root.unflushedBytes >= maxUnflushedBytes || len(root.unflushed) >= maxUnflushedFiles {
+		return diskError(root.flush())
+	}
 	return nil
 }
 
-// save gives a complete root its real name and tells the peer.
+// save gives a complete root its real name and tells the peer. Everything is
+// on the disk before that, since the peer then counts it as sent.
 func (rcv *receiver) save(root *incomingRoot) {
+	if err := root.flush(); err != nil {
+		rcv.failRoot(root, diskError(err), true)
+		return
+	}
 	path, err := rcv.publish(root)
 	if err != nil {
 		rcv.failRoot(root, diskError(err), true)

@@ -102,6 +102,7 @@ func (root *incomingRoot) suspend() *incomingRoot {
 	kept := &incomingRoot{
 		item: root.item, entry: root.entry, files: root.files,
 		stage: root.stage, missing: root.missing, received: root.received, created: root.created,
+		unflushed: root.unflushed, unflushedBytes: root.unflushedBytes,
 	}
 	for _, f := range kept.files {
 		if f.file != nil && !f.done {
@@ -132,6 +133,7 @@ func (root *incomingRoot) adopt(kept *incomingRoot) bool {
 	}
 	root.files, root.stage, root.missing = files, kept.stage, kept.missing
 	root.received, root.created = kept.received, kept.created
+	root.unflushed, root.unflushedBytes = kept.unflushed, kept.unflushedBytes
 	return true
 }
 
