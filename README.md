@@ -49,7 +49,7 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 * 💾 A warning before accepting more than fits on the disk
 * 🔔 System notifications for requests and finished transfers
 * 📴 Works without internet
-* 🖥 Cross-platform support (macOS, Windows, Linux)
+* 🖥 Runs on macOS and Linux, and can be built for Windows
 * 🧩 Minimal and intuitive UI
 
 > **Note:** Anyone on the network can pick any display name. To be sure who you are sending to, **pair** the devices: select one, choose **Pair**, and compare the 6-digit code on both screens.
@@ -121,9 +121,11 @@ sudo ufw allow from 192.168.1.0/24
 
 ### Windows
 
-1. Download the installer from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases)
-2. Run the installer and follow the prompts
-3. Allow permissions for private and public networks
+There is no Windows download yet. You can [build PeerDrop from source](#build-from-source), but the current version has not been tested on a Windows PC yet.
+
+When Windows asks about the firewall, allow PeerDrop on **private** networks. Your own network has to be set to "Private" in the Windows settings.
+
+Don't use the Windows installers of old beta releases: they can't exchange files with the current version.
 
 ---
 
@@ -131,7 +133,7 @@ sudo ufw allow from 192.168.1.0/24
 
 Needs macOS 12 or later, on Intel or Apple Silicon.
 
-1. **Install:** Open the `.dmg` and drag **PeerDrop** to your **Applications** folder. If you have an older version, delete **peerdropApp** from there.
+1. **Install:** Download the `.dmg` from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases), open it, and drag **PeerDrop** to your **Applications** folder. If you have an older version, delete **peerdropApp** from there.
 
 2. **Open PeerDrop** from Applications, and confirm that you want to open it.
 
@@ -143,6 +145,8 @@ Needs macOS 12 or later, on Intel or Apple Silicon.
 If you missed the question about notifications, turn them on in **System Settings → Notifications → PeerDrop**, then restart PeerDrop. Without them, PeerDrop comes to the front when someone wants to send you files.
 
 ---
+
+<a id="build-from-source"></a>
 
 ## 🏗 Build from Source (Optional)
 
