@@ -3,7 +3,7 @@ import {EventsOn, WindowShow, WindowUnminimise} from "../../wailsjs/runtime";
 import {
     AnswerPairing, GetTrustedDevices, PairDevice, RemoveTrustedDevice, SetAutoAccept,
 } from "../../wailsjs/go/app/App";
-import {escapeHtml, hueOf, initialsOf, showToast} from "../utils/utils";
+import {escapeHtml, initialsOf, showToast} from "../utils/utils";
 import {closeModal, openModal} from "./modal";
 
 const MODAL_ID = "pairing-modal";
@@ -29,7 +29,6 @@ EventsOn("pairing-code", (pairing) => {
     current = pairing;
     const name = pairing.user_name;
     const avatar = document.getElementById("pairing-avatar");
-    avatar.style.setProperty("--avatar-hue", hueOf(pairing.peer_id));
     avatar.textContent = initialsOf(name);
     document.getElementById("pairing-title").textContent =
         pairing.incoming ? `${name} wants to pair` : `Pair with ${name}`;
@@ -51,7 +50,10 @@ EventsOn("pairing-code", (pairing) => {
         }
     }
     // Not on the confirm button: a stray Enter must not trust anyone.
-    openModal(MODAL_ID, {focus: "#pairing-cancel"});
+    openModal(MODAL_ID, {
+        focus: "#pairing-cancel",
+        returnFocus: pairing.incoming ? undefined : document.getElementById("clear-selection"),
+    });
 });
 
 EventsOn("pairing-ended", ({id, user_name, ok, message}) => {
@@ -71,6 +73,7 @@ confirmBtn.addEventListener("click", () => {
     confirmBtn.disabled = true;
     question.hidden = true;
     waiting.hidden = false;
+    cancelBtn.focus();
     AnswerPairing(current.id, true);
 });
 
@@ -85,7 +88,7 @@ cancelBtn.addEventListener("click", () => {
 
 export async function loadTrustedDevices() {
     try {
-        const devices = await GetTrustedDevices();
+        const devices = (await GetTrustedDevices()) || [];
         list.replaceChildren(...devices.map(deviceRow));
         list.hidden = devices.length === 0;
         emptyHint.hidden = devices.length > 0;
@@ -100,7 +103,7 @@ function deviceRow(device) {
     const name = escapeHtml(device.name);
     const paired = new Date(device.paired_at).toLocaleDateString(undefined, {dateStyle: "medium"});
     row.innerHTML = `
-        <div class="peer-avatar trusted-avatar" style="--avatar-hue: ${hueOf(device.id)}" aria-hidden="true">${escapeHtml(initialsOf(device.name))}</div>
+        <div class="peer-avatar trusted-avatar" aria-hidden="true">${escapeHtml(initialsOf(device.name))}</div>
         <div class="setting-info">
             <span class="setting-label">${name}</span>
             <p class="setting-description">Paired ${escapeHtml(paired)}</p>
@@ -113,7 +116,7 @@ function deviceRow(device) {
             </span>
         </label>
         <button type="button" class="icon-btn icon-btn-sm" title="Remove ${name}" aria-label="Remove ${name}">
-            <span class="material-symbols-outlined">delete</span>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#delete"></use></svg>
         </button>`;
 
     const toggle = row.querySelector("input");

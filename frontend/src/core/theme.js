@@ -29,6 +29,7 @@ function syncPicker(pref) {
         const active = btn.dataset.themeOption === pref;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-checked", String(active));
+        btn.tabIndex = active ? 0 : -1;
     });
 }
 

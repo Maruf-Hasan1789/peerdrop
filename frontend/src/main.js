@@ -3,6 +3,7 @@ import "./core/modal";
 import "./core/focus";
 import "./core/settings";
 import "./core/theme";
+import "./core/keyboard";
 import "./core/trust";
 import "./core/state";
 import '@fontsource-variable/inter';

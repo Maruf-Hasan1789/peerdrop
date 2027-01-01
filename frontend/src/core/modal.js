@@ -5,6 +5,15 @@
 const dismissHandlers = new Map();
 const lastFocus = new Map();
 
+function syncModalState() {
+    const opened = [...document.querySelectorAll(".modal-overlay.is-open")];
+    const top = opened.at(-1);
+    document.querySelector(".app-shell").inert = !!top;
+    document.querySelector(".skip-link").inert = !!top;
+    document.documentElement.classList.toggle("modal-active", !!top);
+    opened.forEach(el => { el.inert = el !== top; });
+}
+
 function overlay(id) {
     return typeof id === "string" ? document.getElementById(id) : id;
 }
@@ -14,12 +23,13 @@ export function isModalOpen(id) {
     return !!el && el.classList.contains("is-open");
 }
 
-export function openModal(id, {focus} = {}) {
+export function openModal(id, {focus, returnFocus} = {}) {
     const el = overlay(id);
     if (!el || isModalOpen(el)) return;
-    lastFocus.set(el.id, document.activeElement);
+    lastFocus.set(el.id, returnFocus || document.activeElement);
     el.style.display = "flex";
     el.classList.add("is-open");
+    syncModalState();
     const target = focus
         ? el.querySelector(focus)
         : el.querySelector("[autofocus]") || el.querySelector(".modal");
@@ -34,6 +44,8 @@ export function closeModal(id) {
     if (!el || !isModalOpen(el)) return;
     el.classList.remove("is-open");
     el.style.display = "none";
+    el.inert = false;
+    syncModalState();
     const prev = lastFocus.get(el.id);
     if (prev && document.contains(prev)) prev.focus({preventScroll: true});
 }
@@ -51,12 +63,29 @@ function requestDismiss(el) {
 }
 
 document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
     const open = [...document.querySelectorAll(".modal-overlay.is-open")];
     const top = open[open.length - 1];
-    if (top) {
+    if (!top) return;
+    if (e.key === "Escape") {
         e.preventDefault();
         requestDismiss(top);
+    }
+    if (e.key === "Tab") {
+        const controls = [...top.querySelectorAll('button, input, a[href], [tabindex="0"]')]
+            .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!first) {
+            e.preventDefault();
+            return;
+        }
+        if (e.shiftKey && (document.activeElement === first || !controls.includes(document.activeElement))) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !controls.includes(document.activeElement))) {
+            e.preventDefault();
+            first.focus();
+        }
     }
 });
 

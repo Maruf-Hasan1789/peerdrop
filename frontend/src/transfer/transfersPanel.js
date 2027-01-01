@@ -19,7 +19,7 @@ const clearDoneBtn = document.getElementById("clear-done");
 const tabs = document.querySelectorAll(".transfers-panel .tab");
 
 const EMPTY_COPY = {
-    all: ["No transfers yet", "Files you send or receive will show up here."],
+    all: ["No transfers yet", "Files you send or receive will appear here."],
     send: ["Nothing sending", "Pick a device, add files and press Send."],
     receive: ["Nothing incoming", "Files other devices send you will show up here."],
     failed: ["No failed transfers", "Interrupted transfers will be listed here."],
@@ -42,30 +42,32 @@ export function createTransferRow(id, fileName, direction) {
     row.dataset.dir = direction;
     row.innerHTML = `
         <div class="file-thumb tone-${type.tone}" aria-hidden="true">
-            <span class="material-symbols-outlined">${type.icon}</span>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${type.icon}"></use></svg>
         </div>
         <div class="transfer-main">
             <div class="transfer-line">
                 <span class="file-label" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</span>
                 <span class="status-label">0%</span>
             </div>
-            <div class="progress-container"><div class="progress-bar" style="width: 0"></div></div>
+            <div class="progress-container" role="progressbar" aria-label="${escapeHtml(fileName)}" aria-valuenow="0"><div class="progress-bar" style="width: 0"></div></div>
             <div class="transfer-sub">
                 <span class="dir-tag dir-${direction}">
-                    <span class="material-symbols-outlined">${meta.icon}</span>${meta.label}
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${meta.icon}"></use></svg>${meta.label}
                 </span>
                 <span class="transfer-detail"></span>
             </div>
         </div>
     `;
-    const cancel = rowButton("row-cancel", "close", `Cancel ${fileName}`);
-    cancel.addEventListener("click", () => {
-        // The row changes once the transfer has really stopped.
-        cancel.disabled = true;
-        row.querySelector(".status-label").textContent = "Cancelling…";
-        CancelTransfer(id);
-    });
-    row.appendChild(cancel);
+    if (id != null) {
+        const cancel = rowButton("row-cancel", "close", `Cancel ${fileName}`);
+        cancel.addEventListener("click", () => {
+            // The row changes once the transfer has really stopped.
+            cancel.disabled = true;
+            row.querySelector(".status-label").textContent = "Cancelling…";
+            CancelTransfer(id);
+        });
+        row.appendChild(cancel);
+    }
     (direction === "send" ? sendList : receiveList).appendChild(row);
     refreshTransfersPanel();
     return row;
@@ -74,10 +76,9 @@ export function createTransferRow(id, fileName, direction) {
 /** A row for an item the other user has not accepted yet. */
 export function createWaitingRow(fileName, peerName) {
     const row = createTransferRow(null, fileName, "send");
-    row.querySelector(".row-cancel").remove();
     row.classList.add("is-waiting");
-    row.querySelector(".status-label").textContent = "Waiting…";
-    row.querySelector(".transfer-detail").textContent = `${peerName} has to accept it first`;
+    row.querySelector(".status-label").textContent = "Pending";
+    row.querySelector(".transfer-detail").textContent = `Waiting for ${peerName} to accept`;
     // Show it, whatever list is open.
     if (!["all", "send"].includes(body.dataset.filter)) document.querySelector('.transfers-panel .tab[data-filter="all"]').click();
     refreshTransfersPanel();
@@ -96,7 +97,7 @@ function rowButton(className, icon, label) {
     btn.className = `row-dismiss ${className}`;
     btn.title = label;
     btn.setAttribute("aria-label", label);
-    btn.innerHTML = `<span class="material-symbols-outlined">${icon}</span>`;
+    btn.innerHTML = `<svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${icon}"></use></svg>`;
     return btn;
 }
 
@@ -114,7 +115,11 @@ export function setRowProgress(row, done, total) {
     if (row.querySelector(".row-cancel")?.disabled) return;
     const pct = total > 0 ? Math.max(0, Math.min(100, (done / total) * 100)) : 0;
     row.querySelector(".progress-bar").style.width = `${pct}%`;
-    row.querySelector(".status-label").textContent = pct >= 100 ? "Verifying…" : `${Math.floor(pct)}%`;
+    const status = pct >= 100 ? "Verifying…" : `${Math.floor(pct)}%`;
+    row.querySelector(".status-label").textContent = status;
+    const bar = row.querySelector(".progress-container");
+    bar.setAttribute("aria-valuenow", Math.floor(pct));
+    bar.setAttribute("aria-valuetext", status);
     showSpeed(row, progress);
 }
 
@@ -133,9 +138,9 @@ export function markRowDone(row) {
     if (total) row.querySelector(".transfer-detail").textContent = formatBytes(total);
     row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-done");
-    row.querySelector(".progress-bar").style.width = "100%";
+    row.querySelector(".dir-tag").lastChild.textContent = row.dataset.dir === "send" ? "Sent" : "Received";
     row.querySelector(".status-label").innerHTML =
-        `<span class="material-symbols-outlined">check_circle</span>Done`;
+        `<svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#check_circle"></use></svg>Done`;
     refreshTransfersPanel();
 }
 
@@ -145,7 +150,6 @@ export function markRowSaved(row, {savedId, openable, file}) {
     markRowDone(row);
     const label = row.querySelector(".file-label"); // it may have been numbered
     label.textContent = label.title = file;
-    row.querySelector(".dir-tag").lastChild.textContent = "Received";
     row.insertAdjacentHTML("beforeend", savedButtonsHtml(savedId, openable, file));
     const dismiss = rowButton("", "close", `Remove ${file} from this list`);
     dismiss.addEventListener("click", () => removeRowAnimated(row));
@@ -157,6 +161,11 @@ export function markRowSaved(row, {savedId, openable, file}) {
 export function removeRowAnimated(row, onRemoved) {
     if (!row) return;
     running.delete(row);
+    if (row.contains(document.activeElement)) {
+        const next = row.nextElementSibling || row.previousElementSibling;
+        (next?.querySelector("button:enabled") || document.querySelector(".transfers-panel .tab.active")).focus();
+    }
+    row.inert = true;
     row.classList.add("is-leaving");
     setTimeout(() => {
         row.remove();
@@ -177,9 +186,10 @@ export function markRowFailed(row, reason, {cancelled = false, label = "Failed",
     row.classList.add("is-failed");
     row.querySelector(".status-label").innerHTML = cancelled
         ? "Cancelled"
-        : `<span class="material-symbols-outlined">error</span>${label}`;
+        : `<svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#error"></use></svg>${label}`;
     row.querySelector(".transfer-detail").textContent = reason || "";
     const name = row.querySelector(".file-label").textContent;
+    row.querySelector(".dir-tag").lastChild.textContent = row.dataset.dir === "send" ? "Outgoing" : "Incoming";
     if (onRetry) {
         const retry = rowButton("row-retry", "refresh", `Send ${name} again`);
         retry.addEventListener("click", async () => {
@@ -216,10 +226,17 @@ export function refreshTransfersPanel() {
     receiveCount.textContent = nReceive;
     failedCount.textContent = nFailed;
     allCount.textContent = nSend + nReceive + nFailed;
+    for (const count of [sendCount, receiveCount, failedCount, allCount]) {
+        count.hidden = count.textContent === "0";
+    }
     failedCount.classList.toggle("has-items", nFailed > 0);
+    const focused = document.activeElement;
     clearDoneBtn.hidden = receiveList.querySelectorAll(".is-done:not(.is-leaving)").length < 2;
     cancelAllBtn.hidden = body.querySelectorAll(".row-cancel").length < 2;
 
+    if ((focused === clearDoneBtn || focused === cancelAllBtn) && focused.hidden) {
+        document.querySelector(".transfers-panel .tab.active").focus();
+    }
     const filter = body.dataset.filter;
     const visible = {
         all: nSend + nReceive + nFailed,
@@ -241,7 +258,10 @@ cancelAllBtn.addEventListener("click", () => {
 });
 
 tabs.forEach(tab => {
+    tab.id = `transfer-filter-${tab.dataset.filter}`;
+    tab.setAttribute("aria-controls", body.id);
     tab.addEventListener("click", () => {
+        body.setAttribute("aria-labelledby", tab.id);
         tabs.forEach(t => {
             t.classList.toggle("active", t === tab);
             t.setAttribute("aria-selected", String(t === tab));

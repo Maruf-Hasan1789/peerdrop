@@ -1,8 +1,8 @@
 import {EventsOn} from "../../wailsjs/runtime";
 import {ListPeers} from "../../wailsjs/go/app/App";
-import {clearReceiverSelection, receiverSelect} from "../transfer/sender";
+import {clearReceiverSelection, receiverSelect, updateSendSummary} from "../transfer/sender";
 import {startPairing} from "./trust";
-import {escapeHtml, hueOf, initialsOf} from "../utils/utils";
+import {escapeHtml, initialsOf} from "../utils/utils";
 
 const peerListEl = document.getElementById("peer-list");
 const activePeerCount = document.getElementById("active-peer-count");
@@ -31,23 +31,29 @@ EventsOn("peer-disconnected", (peer) => {
 // Local Map to store peers
 const peersMap = new Map();
 
-function avatarStyle(peer) {
-    const hue = hueOf(peer.id || peer.user_name);
-    return `--avatar-hue: ${hue}`;
-}
-
 // Fetch peers from backend
 export async function fetchPeers() {
+    refreshBtn.disabled = true;
+    refreshBtn.classList.add("is-refreshing");
+    peerListEl.setAttribute("aria-busy", "true");
+    document.getElementById("discovery-title").textContent = "Looking for devices…";
+    document.getElementById("discovery-hint").textContent = "Checking your local network.";
     try {
         const peers = await ListPeers();
         console.log("Peer From Backend " + peers)
         peersMap.clear();
-        peers.forEach(peer => peersMap.set(peer.id, peer));
+        (peers || []).forEach(peer => peersMap.set(peer.id, peer));
         updatePeerListUI();
         const selected = peersMap.get(receiverSelect.value);
         if (selected) renderSelectedPeer(selected);
     } catch (err) {
         console.error("Failed to fetch peers:", err);
+        document.getElementById("discovery-title").textContent = "Couldn't load devices";
+        document.getElementById("discovery-hint").textContent = "Check your network connection, then refresh to try again.";
+    } finally {
+        refreshBtn.disabled = false;
+        refreshBtn.classList.remove("is-refreshing");
+        peerListEl.setAttribute("aria-busy", "false");
     }
 }
 
@@ -67,6 +73,7 @@ export function updatePeerListUI() {
     console.log("Updating Peer List...");
 
     // Clear the list and the dropdown
+    const focusedPeer = document.activeElement.closest(".peer-item")?.dataset.peerId;
     peerListEl.innerHTML = '';
 
     peersMap.forEach(peer => {
@@ -74,39 +81,38 @@ export function updatePeerListUI() {
         li.classList.add("peer-item");
         li.dataset.peerId = peer.id;
 
-        li.tabIndex = 0;
-        li.setAttribute("role", "button");
         if (receiverSelect.value === peer.id) li.classList.add("selected");
 
         li.innerHTML = `
-            <div class="peer-avatar" style="${avatarStyle(peer)}" aria-hidden="true">
+            <button type="button" class="peer-button" aria-pressed="${receiverSelect.value === peer.id}" title="Send to ${escapeHtml(peer.user_name || 'Peer')}">
+            <span class="peer-avatar" aria-hidden="true">
                 ${escapeHtml(initialsOf(peer.user_name || "Peer"))}
-                <span class="presence-dot"></span>
-            </div>
-            <div class="peer-info">
+            </span>
+            <span class="peer-info">
                 <span class="peer-name">${escapeHtml(peer.user_name || 'Peer')}</span>
                 <span class="peer-meta${peer.trusted ? " is-trusted" : peer.lookalike ? " is-warning" : ""}">${peerStatus(peer)}</span>
-            </div>
-            <span class="peer-check material-symbols-outlined" aria-hidden="true">check_circle</span>
+            </span>
+            <svg class="peer-check pd-icon" aria-hidden="true"><use href="/icons/ui.svg#check_circle"></use></svg>
+            </button>
         `;
-        li.addEventListener("keydown", (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                li.click();
-            }
-        });
-
-        li.addEventListener("click", () => {
-            document.querySelectorAll("#peer-list li").forEach(el => el.classList.remove("selected"));
+        li.querySelector("button").addEventListener("click", () => {
+            document.querySelectorAll("#peer-list li").forEach(el => {
+                el.classList.remove("selected");
+                el.querySelector("button").setAttribute("aria-pressed", "false");
+            });
             li.classList.add("selected");
+            li.querySelector("button").setAttribute("aria-pressed", "true");
             renderSelectedPeer(peer);
         });
 
         peerListEl.appendChild(li);
+        if (focusedPeer === peer.id) li.querySelector("button").focus({preventScroll: true});
     });
 
     if (activePeerCount) activePeerCount.textContent = peersMap.size.toString();
     if (peerListEmpty) peerListEmpty.hidden = peersMap.size > 0;
+    document.getElementById("discovery-title").textContent = "No devices found";
+    document.getElementById("discovery-hint").textContent = "Open PeerDrop on another device connected to the same Wi-Fi or local network.";
 }
 
 function renderSelectedPeer(peer) {
@@ -120,24 +126,21 @@ function renderSelectedPeer(peer) {
     pairBtn.hidden = peer.trusted || peer.compatible === false;
 
     const avatar = document.getElementById("selected-peer-avatar");
-    avatar.setAttribute("style", avatarStyle(peer));
     avatar.textContent = initialsOf(peer.user_name || "Peer");
 
     const card = document.getElementById("selected-peer-card")
     card.classList.remove("empty-state");
     card.classList.add("active");
     document.getElementById("clear-selection").style.display = "flex";
+    updateSendSummary();
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    refreshBtn?.addEventListener("click", fetchPeers);
-    pairBtn.addEventListener("click", async () => {
-        pairBtn.disabled = true;
-        await startPairing(receiverSelect.value);
-        pairBtn.disabled = false;
-    });
+refreshBtn.addEventListener("click", fetchPeers);
+pairBtn.addEventListener("click", async () => {
+    pairBtn.disabled = true;
+    await startPairing(receiverSelect.value);
+    pairBtn.disabled = false;
 });
 
 updatePeerListUI();
-// Devices found before the page was ready.
 fetchPeers();

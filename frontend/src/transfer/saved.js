@@ -15,7 +15,7 @@ export function savedButtonsHtml(savedId, openable, name) {
         const {icon, label} = ACTIONS[action];
         return `<button type="button" class="row-dismiss" data-saved-action="${action}" data-saved-id="${escapeHtml(savedId)}"
                     title="${label}" aria-label="${label}: ${escapeHtml(name)}">
-                    <span class="material-symbols-outlined">${icon}</span>
+                    <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${icon}"></use></svg>
                 </button>`;
     }).join("");
 }
