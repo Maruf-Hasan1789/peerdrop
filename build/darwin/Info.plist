@@ -20,6 +20,8 @@
         <string>iconfile</string>
         <key>LSMinimumSystemVersion</key>
         <string>12.0.0</string>
+        <key>LSApplicationCategoryType</key>
+        <string>public.app-category.utilities</string>
         <key>NSHighResolutionCapable</key>
         <string>true</string>
         <key>NSHumanReadableCopyright</key>
