@@ -1053,6 +1053,10 @@ button { font-family: inherit; color: inherit; }
 .dir-send { color: var(--pd-send-text); }
 .dir-receive { color: var(--pd-receive-text); }
 
+/* Waiting for the other user to accept */
+.transfer-row.is-waiting .status-label { color: var(--pd-send-text); }
+.transfer-row.is-waiting .progress-bar { width: 30% !important; animation: pdWaiting 1.6s ease-in-out infinite alternate; }
+
 .transfer-row.is-done .status-label { color: var(--pd-success); }
 .transfer-row.is-done .progress-bar { background: var(--pd-success); }
 
@@ -1106,6 +1110,11 @@ button { font-family: inherit; color: inherit; }
 @keyframes pdFadeUp {
     from { opacity: 0; transform: translateY(4px); }
     to { opacity: 1; transform: none; }
+}
+
+@keyframes pdWaiting {
+    from { transform: translateX(0); }
+    to { transform: translateX(233%); }
 }
 
 @keyframes pdPing {

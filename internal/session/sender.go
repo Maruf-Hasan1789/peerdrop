@@ -21,6 +21,9 @@ const progressInterval = time.Second / 2
 // ErrNoAnswer is returned when nobody answered an offer in time.
 var ErrNoAnswer = errors.New("no answer from the device")
 
+// ErrDeclined is returned when the other user refused the whole offer.
+var ErrDeclined = errors.New("the device declined the files")
+
 // answerTimeout is how long to wait for the other user. It is a little
 // longer than receivers wait before declining, so that their answer arrives
 // first; it matters for older versions, which never give up.
@@ -90,7 +93,7 @@ func (snd *sender) offer(transferId string, paths []string) error {
 
 	if control.GetMode() == pb.PermissionMode_PERMISSION_MODE_NONE {
 		s.events.SendDeclined(s, transferId, roots)
-		return nil
+		return ErrDeclined
 	}
 	all := control.GetMode() == pb.PermissionMode_PERMISSION_MODE_ALL
 	allowed := make(map[string]bool)

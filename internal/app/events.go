@@ -138,6 +138,7 @@ func (e outgoingEvents) SendFailed(s *session.PeerSession, item session.Item, er
 	e.app.itemFailed(outcome{name: item.Name, peer: displayName(peer), sending: true, reason: reason}, cancelled)
 	e.app.record(peer, item.TransferID, item.Name, directionSent, status)
 	payload := sendPayload(s, item, "file")
+	payload["peer"] = displayName(peer)
 	payload["reason"], payload["cancelled"] = reason, cancelled
 	e.app.emit("transfer-failed", payload)
 }

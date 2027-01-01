@@ -71,6 +71,25 @@ export function createTransferRow(id, fileName, direction) {
     return row;
 }
 
+/** A row for an item the other user has not accepted yet. */
+export function createWaitingRow(fileName, peerName) {
+    const row = createTransferRow(null, fileName, "send");
+    row.querySelector(".row-cancel").remove();
+    row.classList.add("is-waiting");
+    row.querySelector(".status-label").textContent = "Waiting…";
+    row.querySelector(".transfer-detail").textContent = `${peerName} has to accept it first`;
+    // Show it, whatever list is open.
+    if (!["all", "send"].includes(body.dataset.filter)) document.querySelector('.transfers-panel .tab[data-filter="all"]').click();
+    refreshTransfersPanel();
+    return row;
+}
+
+/** Removes a waiting row at once: the real row takes its place. */
+export function dropRow(row) {
+    row.remove();
+    refreshTransfersPanel();
+}
+
 function rowButton(className, icon, label) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -150,14 +169,15 @@ export function removeRowAnimated(row, onRemoved) {
  * Moves a row to the Failed list, where it can be dismissed. If onRetry is
  * given it can be tried again; it returns a promise.
  */
-export function markRowFailed(row, reason, {cancelled = false, onRetry} = {}) {
+export function markRowFailed(row, reason, {cancelled = false, label = "Failed", onRetry} = {}) {
     if (!row) return;
     running.delete(row);
+    row.classList.remove("is-waiting");
     row.querySelector(".row-cancel")?.remove();
     row.classList.add("is-failed");
     row.querySelector(".status-label").innerHTML = cancelled
         ? "Cancelled"
-        : `<span class="material-symbols-outlined">error</span>Failed`;
+        : `<span class="material-symbols-outlined">error</span>${label}`;
     row.querySelector(".transfer-detail").textContent = reason || "";
     const name = row.querySelector(".file-label").textContent;
     if (onRetry) {

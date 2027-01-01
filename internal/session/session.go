@@ -100,7 +100,8 @@ func (s *PeerSession) Send(msg *pb.Message, payload []byte) error {
 
 // SendToPeer offers files and folders and waits for the peer's answer. The
 // accepted ones are then sent in the background; Events reports the result.
-// If nobody answers it returns ErrNoAnswer, and the session stays usable.
+// If nobody answers it returns ErrNoAnswer, and if the user refuses everything
+// ErrDeclined. The session stays usable after both.
 func (s *PeerSession) SendToPeer(transferId string, paths []string) error {
 	return s.sender.offer(transferId, paths)
 }

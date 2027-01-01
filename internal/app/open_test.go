@@ -27,7 +27,7 @@ func TestOpenAndShowReceivedItems(t *testing.T) {
 	os.WriteFile(filepath.Join(downloads, "notes.txt"), []byte("mine"), 0644)
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
+	if _, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	got := receiverUI.wait(t, "file-received").(map[string]interface{})

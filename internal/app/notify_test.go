@@ -69,7 +69,7 @@ func TestNotifications(t *testing.T) {
 	}
 	offer := func(paths ...string) discovery.SenderInfo {
 		receiverUI.reset()
-		go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), paths) }()
+		go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), paths) }()
 		return receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	}
 	answer := func(req discovery.SenderInfo, mode pb.PermissionMode) {
