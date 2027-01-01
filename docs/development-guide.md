@@ -197,3 +197,30 @@ snapcraft release peerdrop <revision> stable
 ```
 
 Upload a new snap together with each GitHub release, as devices with different protocol versions cannot exchange files.
+
+### Mac App Store
+
+The store version runs in Apple's sandbox: it can only use Downloads, and folders and files that the user picks. `internal/app/appstore.go` contains what is different there, and `build/darwin/appstore.entitlements` lists its permissions.
+
+To try it without store certificates:
+
+```bash
+TEST=1 ./package_mac_appstore.sh
+open build/release/PeerDrop-sandbox-test.app
+```
+
+This copy has its own app ID and settings. macOS asks for local network access again.
+
+For the store, you need:
+
+- the app's ID, `io.github.maruf-hasan1789.peerdrop`, and the app itself in App Store Connect
+- an "Apple Distribution" and a "Mac Installer Distribution" certificate in the keychain
+- a "Mac App Store Connect" provisioning profile for the app
+
+```bash
+./package_mac_appstore.sh 1 path/to/profile.provisionprofile
+```
+
+The first argument is the build number. Raise it for every upload. Upload the `.pkg` from `build/release` with Apple's Transporter app, and test it with TestFlight.
+
+The store needs an icon of 1024 pixels. `build/appicon.png` is smaller and gets enlarged, so replace it if there is a bigger original.
