@@ -165,7 +165,9 @@ When testing notifications on a Mac, run the app from a normal folder such as Ap
 
 ### Snap Store
 
-`snap/snapcraft.yaml` builds the snap. This needs Ubuntu:
+`snap/snapcraft.yaml` builds the snap. GitHub does this for every version tag, and when the snap files change. To start a build yourself, open the [Snap workflow](https://github.com/Maruf-Hasan1789/peerdrop/actions/workflows/snap.yml) and choose "Run workflow". The finished `.snap` is on the page of the run, under "Artifacts".
+
+To build it on your own computer, you need Ubuntu:
 
 ```bash
 sudo snap install snapcraft --classic
