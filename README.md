@@ -61,6 +61,8 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 Download the latest pre-built releases here:
 👉 [PeerDrop Releases](https://github.com/Maruf-Hasan1789/peerdrop/releases)
 
+On Ubuntu, you can also get PeerDrop from the [Snap Store](https://snapcraft.io/peerdrop).
+
 ---
 
 ## 🛠 Tech Stack
@@ -87,17 +89,29 @@ Download the latest pre-built releases here:
 
 ### Ubuntu / Linux
 
-1. Download the `.deb` from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases)
+Choose one of the two, as each keeps its own settings and paired devices. Then open **PeerDrop** from your applications.
 
-2. Install it from the folder you downloaded it to:
+**From the Snap Store** (recommended, updates by itself):
+
+```bash
+sudo snap install peerdrop
+```
+
+To send files from USB sticks and other drives, allow access to them:
+
+```bash
+sudo snap connect peerdrop:removable-media
+```
+
+**As a `.deb`**, for Ubuntu 22.04 or later: download it from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases), and install it from the folder you downloaded it to:
 
 ```bash
 sudo apt install ./PeerDrop-*-linux-*.deb
 ```
 
-3. Open **PeerDrop** from your applications.
+Both are for 64-bit Intel and AMD computers.
 
-Needs Ubuntu 22.04 or later. If a firewall is on, allow connections from your local network, or other devices can't find you or send you files. With `ufw`, and a network such as 192.168.1.x:
+If a firewall is on, allow connections from your local network, or other devices can't find you or send you files. With `ufw`, and a network such as 192.168.1.x:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24
