@@ -3,35 +3,76 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/diskspace"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/opener"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/session"
-	"github.com/Maruf-Hasan1789/peerdrop/internal/transfer"
 	transport2 "github.com/Maruf-Hasan1789/peerdrop/internal/transport"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 	transport "github.com/Maruf-Hasan1789/peerdrop/internal/transport/tcp"
+	"github.com/Maruf-Hasan1789/peerdrop/internal/trust"
 	"github.com/google/uuid"
-	"github.com/labstack/gommon/log"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
 	ctx                context.Context
 	discovery          *discovery.Discovery
-	settings           *Settings
-	permissionManager  *PermissionManager
-	transferRegistry   *transfer.Registry
+	identity           *identity.Identity
+	trusted            *trust.Store
+	settings           *Settings // guarded by settingsMu
+	settingsMu         sync.Mutex
+	history            history
 	pendingPermissions map[string]pendingPermission
-	mu                 sync.Mutex
-	selfPeer           *discovery.Peer
+	requestTimeout     time.Duration
+	pairing            *activePairing // nil if there is none
+	mu                 sync.Mutex     // guards pendingPermissions and pairing
+
+	// sessions holds the outgoing session for each peer ID, incoming the one
+	// each peer opened, and active the session of each running item.
+	sessions   map[string]*session.PeerSession
+	incoming   map[string]*session.PeerSession
+	active     map[string]*session.PeerSession
+	sessionsMu sync.Mutex
+
+	// partials keeps interrupted downloads for resuming.
+	partials *session.Partials
+
+	// notifyMu guards these. notifier is nil without permission to notify.
+	notifyMu      sync.Mutex
+	notifier      notifier
+	unfocused     bool
+	outcomes      []outcome // ended, but not announced yet
+	outcomesTimer *time.Timer
+
+	// saved holds where received items are, by the ID given to them here. The
+	// history has them too, but it can be cleared.
+	saved sync.Map
+
+	// These are diskspace.Free, opener.Open and opener.Show, except in tests.
+	freeSpace func(dir string) (int64, error)
+	openFile  func(path string) error
+	showFile  func(path string) error
+
+	// emitEvent replaces the Wails event call in tests.
+	emitEvent func(name string, data any)
 }
 
+// requestTimeout is how long the user has to answer a file request.
+const requestTimeout = 2 * time.Minute
+
+// pendingPermission is a file request the user has not answered.
 type pendingPermission struct {
 	session *session.PeerSession
+	roots   []*pb.RootEntry
 }
 
 type FileReceivePermissionResponse struct {
@@ -39,167 +80,117 @@ type FileReceivePermissionResponse struct {
 	Files map[string]bool   `json:"files"`
 }
 
-func NewApp(d *discovery.Discovery, registry *transfer.Registry, selfPeer *discovery.Peer) *App {
+func NewApp(d *discovery.Discovery, id *identity.Identity, trusted *trust.Store) *App {
 	return &App{
 		discovery:          d,
-		transferRegistry:   registry,
+		identity:           id,
+		trusted:            trusted,
 		pendingPermissions: make(map[string]pendingPermission),
-		selfPeer:           selfPeer,
+		requestTimeout:     requestTimeout,
+		sessions:           make(map[string]*session.PeerSession),
+		incoming:           make(map[string]*session.PeerSession),
+		active:             make(map[string]*session.PeerSession),
+		partials:           session.NewPartials(),
+		freeSpace:          diskspace.Free,
+		openFile:           opener.Open,
+		showFile:           opener.Show,
 	}
 }
 
 func (a *App) Startup(ctx context.Context, settings *Settings) {
 	a.ctx = ctx
+	a.settingsMu.Lock()
 	a.settings = settings
-	//a.permissionManager = permissionManager
-	_, err := loadOrCreateTransferHistory()
+	a.settingsMu.Unlock()
+}
 
-	if err != nil {
-		log.Printf("Error loading sent transfer history: %v", err)
+func (a *App) RegisterSession(peerSession *session.PeerSession) {
+	a.sessionsMu.Lock()
+	a.sessions[peerSession.GetPeerInfo().ID] = peerSession
+	a.sessionsMu.Unlock()
+}
+
+func (a *App) getSession(peerId string) (*session.PeerSession, bool) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	s, ok := a.sessions[peerId]
+	return s, ok
+}
+
+// HasSession reports whether there is an open connection to send to peerId.
+func (a *App) HasSession(peerId string) bool {
+	_, ok := a.getSession(peerId)
+	return ok
+}
+
+// replaceIncoming registers a session a peer opened. A device only opens a
+// new one when its old one is gone, which this side may not have noticed.
+// Ending the old one makes its downloads resumable.
+func (a *App) replaceIncoming(s *session.PeerSession) {
+	peerId := s.GetPeerInfo().ID
+	a.sessionsMu.Lock()
+	old := a.incoming[peerId]
+	a.incoming[peerId] = s
+	a.sessionsMu.Unlock()
+	if old != nil {
+		_ = old.Stop()
 	}
 }
 
-func (a *App) Name(name string) string {
-	log.Printf("Random event from go")
-	runtime.EventsEmit(a.ctx, "randomEvent", name)
-	return name
+func (a *App) removeIncoming(s *session.PeerSession) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	if peerId := s.GetPeerInfo().ID; a.incoming[peerId] == s {
+		delete(a.incoming, peerId)
+	}
 }
 
-func (a *App) bindSession(p *session.PeerSession) {
-	log.Printf("Here in bind session\n")
-	p.OnFileReceived(func(peerId string, rootId string, rootName string) {
-		log.Printf("File received: in Bind Session %s", rootName)
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "file-received", map[string]interface{}{
-				"id":       rootId,
-				"fileName": rootName,
-				"peer":     p.GetPeerInfo().UserName,
-			})
-		}
-	})
-
-	p.OnDisconnected(func(peer discovery.Peer) {
-		delete(peerSessions, p.ID)
-		log.Printf("Here in disconnect app.go line 74\n")
-		log.Infof("peer disconnected %v %v", peer.Name, peer.UserName)
-		if a.ctx != nil {
-			a.discovery.RemovePeerById(peer.ID)
-
-			runtime.EventsEmit(a.ctx, "peer-disconnected", map[string]interface{}{
-				"user_name": peer.UserName,
-				"id":        peer.ID,
-				"port":      peer.Port,
-			})
-
-			err := p.Stop()
-
-			if err != nil {
-				log.Printf("Error stopping peer: %v", err)
-				return
-			}
-		}
-
-		delete(peerSessions, p.ID)
-	})
-
-	p.OnTransferStart(func(peerId string, transferId string, rootId string, rootName string) {
-		//log.Printf("Transfer Started \n")
-		//need to update the transferred bytes and totalbytes in future
-		a.transferRegistry.AddTransferredFile(peerId, transferId, rootId, rootName, transfer.InProgress, 0, 0, transfer.Outgoing)
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "transfer-start", map[string]string{
-				"id":         rootId,
-				"peerId":     peerId,
-				"fileName":   rootName,
-				"transferId": transferId + rootId,
-			})
-		}
-	})
-
-	p.OnTransferCompletion(func(peerId string, transferId string, rootId string, rootName string) {
-		log.Printf("Here on transfer completion")
-
-		a.transferRegistry.RemoveFileRegistryUponCompletion(peerId, rootId)
-		log.Printf("Sending file to peer %v\n", peerId)
-
-		err := addNewTransferFileHistory(p.GetPeerInfo().UserName, rootName, "SENT", "COMPLETED", transferId)
-
-		if err != nil {
-			log.Printf("Error adding file to peer %v\n", peerId)
-		}
-
-		runtime.EventsEmit(a.ctx, "transfer-complete", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferProgress(func(peerId string, transferId string, rootId string, rootName string, progress float64) {
-		//log.Printf("On Transfer Progress \n")
-		runtime.EventsEmit(a.ctx, "transfer-progress", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"progress":   fmt.Sprintf("%.2f", progress),
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferError(func(peerId string, transferId string, rootId string, rootName string, err error) {
-		log.Printf("Here on event handler on Transfer Error\n")
-		delete(peerSessions, peerId)
-
-		log.Printf("Emitting Events\n")
-
-		transferRegistry := a.transferRegistry.GetAllTransfersByPeerId(peerId)
-
-		log.Printf("On Transfer Error transfer registry len : %v\n", len(transferRegistry))
-
-		for _, t := range transferRegistry {
-			log.Printf("Transfer Registry : %v\n", t.RootName)
-			if t.PeerId == peerId && (t.Status == transfer.InProgress || t.Status == transfer.Pending) &&
-				t.Direction == transfer.Outgoing {
-				err := addNewTransferFileHistory(p.GetPeerInfo().UserName, t.RootName, "SENT", "FAILED", t.RootID)
-				if err != nil {
-					log.Printf("Error adding file history: %v", err)
-				}
-
-			}
-		}
-
-		runtime.EventsEmit(a.ctx, "transfer-failed", map[string]string{
-			"id":         rootId,
-			"peerId":     peerId,
-			"file":       rootName,
-			"transferId": transferId + rootId,
-		})
-	})
-
-	p.OnTransferPermissionDenied(func(peerId string, transferId string, rootEntries []*pb.RootEntry) {
-		log.Printf("Here on permission denied")
-		rootNames := make([]string, 0)
-
-		for _, entry := range rootEntries {
-			rootNames = append(rootNames, entry.GetName())
-		}
-		log.Printf("Here rootNames %v\n", rootNames)
-
-		runtime.EventsEmit(a.ctx, "transfer-permission-denied", map[string]interface{}{
-			"peerId":     peerId,
-			"transferId": transferId,
-			"files":      rootNames,
-		})
-	})
+func (a *App) itemStarted(s *session.PeerSession, item session.Item) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	a.active[item.ID] = s
 }
 
-var peerSessions = make(map[string]*session.PeerSession)
+func (a *App) itemEnded(item session.Item) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	delete(a.active, item.ID)
+}
 
-func (a *App) RegisterSession(peerSession *session.PeerSession) {
-	log.Printf("Here is register session\n")
-	peerSessions[peerSession.GetPeerInfo().ID] = peerSession
-	a.bindSession(peerSession)
+// CancelTransfer stops an item that is being sent or received. The usual
+// failed event follows, marked as cancelled.
+func (a *App) CancelTransfer(itemId string) {
+	a.sessionsMu.Lock()
+	s := a.active[itemId]
+	a.sessionsMu.Unlock()
+	if s != nil {
+		s.Cancel(itemId)
+	}
+}
+
+// Shutdown ends receiving and removes unfinished downloads. Call it when the
+// app exits.
+func (a *App) Shutdown() {
+	a.sessionsMu.Lock()
+	open := make([]*session.PeerSession, 0, len(a.incoming))
+	for _, s := range a.incoming {
+		open = append(open, s)
+	}
+	a.sessionsMu.Unlock()
+	for _, s := range open {
+		_ = s.Stop()
+	}
+	a.partials.Clear()
+}
+
+// removeSession forgets the session for peerId, but only if it is still s,
+// so a newer session to the same peer is never dropped by an old one.
+func (a *App) removeSession(peerId string, s *session.PeerSession) {
+	a.sessionsMu.Lock()
+	defer a.sessionsMu.Unlock()
+	if a.sessions[peerId] == s {
+		delete(a.sessions, peerId)
+	}
 }
 
 func (a *App) ListPeers() []discovery.PeerDTO {
@@ -207,95 +198,149 @@ func (a *App) ListPeers() []discovery.PeerDTO {
 	result := make([]discovery.PeerDTO, 0, len(peers))
 
 	for _, p := range peers {
-		result = append(result, discovery.ToPeerDTO(*p))
+		result = append(result, a.peerDTO(p))
 	}
-	log.Info("Here Peer in List Peer ", result)
 	return result
 }
 
 func (a *App) OnPeerAdded(peer discovery.Peer) {
 	// 🔥 Notify frontend immediately
-	//log.Printf("On Peer Added 97 %v\n", peer.Name)
 	if a.ctx != nil {
-		log.Printf("peer added Event %v\n", peer.Name)
-		runtime.EventsEmit(a.ctx, "peer-connected", discovery.ToPeerDTO(peer))
+		slog.Debug("peer found", "peer", peer.Name)
+		a.emit("peer-connected", a.peerDTO(peer))
 	}
 }
 
 func (a *App) OnPeerRemoved(peer discovery.Peer) {
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "peer-disconnected", discovery.ToPeerDTO(peer))
+		a.emit("peer-disconnected", a.peerDTO(peer))
 	}
 }
 
-func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
-	log.Printf("Here in send file to peer\n")
-	log.Printf("Enter App SendFileToPeer %v FilePath %v\n", peerId, filePaths)
+// userError is a message written for the user, shown as it is.
+type userError string
 
-	selectedPeerSession, ok := peerSessions[peerId]
+func (e userError) Error() string { return string(e) }
+
+func userErrorf(format string, args ...any) error {
+	return userError(fmt.Sprintf(format, args...))
+}
+
+func displayName(p discovery.Peer) string {
+	if p.UserName != "" {
+		return p.UserName
+	}
+	return "the device"
+}
+
+// updateNeeded explains which device has to be updated.
+func updateNeeded(peer discovery.Peer, selfVersion string) error {
+	if peer.OlderThan(selfVersion) {
+		return userErrorf("%s has an older version of PeerDrop. Update it there, then try again.", displayName(peer))
+	}
+	return userErrorf("%s has a newer version of PeerDrop. Update PeerDrop on this device, then try again.", displayName(peer))
+}
+
+// OnIncompatiblePeer tells the user that someone could not connect to send
+// files because the versions differ.
+func (a *App) OnIncompatiblePeer(e *transport.IncompatibleError) {
+	a.emit("peer-incompatible", map[string]string{"message": updateNeeded(e.Peer, e.SelfVersion).Error()})
+}
+
+// connectError explains why a peer could not be reached.
+func connectError(err error, peer discovery.Peer) error {
+	var incompatible *transport.IncompatibleError
+	switch {
+	case errors.As(err, &incompatible):
+		return updateNeeded(incompatible.Peer, incompatible.SelfVersion)
+	case errors.Is(err, transport.ErrCannotPair):
+		return userErrorf("%s has a version of PeerDrop without pairing. Update it there, then try again.", displayName(peer))
+	case errors.Is(err, transport.ErrWrongDevice):
+		return userErrorf("Another device answered instead of %s, so nothing was sent. Wait a moment, then try again.", displayName(peer))
+	default:
+		return userErrorf("Couldn't reach %s. Check that both devices are on the same network.", displayName(peer))
+	}
+}
+
+// How an offer was answered. The frontend knows these values.
+const (
+	offerAccepted   = "accepted"
+	offerDeclined   = "declined"
+	offerUnanswered = "unanswered"
+)
+
+// SendFileToPeer offers files to a peer and waits for the answer, which it
+// returns. Errors are written for the user.
+func (a *App) SendFileToPeer(peerId string, filePaths []string) (string, error) {
+	slog.Debug("send requested", "peerId", peerId, "items", len(filePaths))
+
+	selectedPeerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer Session does not exist\n")
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
 
-		peerInfo := a.discovery.GetPeerById(peerId)
-		if peerInfo == nil {
-			return fmt.Errorf("peer %v not found", peerId)
+		peerInfo, known := a.discovery.GetPeerById(peerId)
+		if !known {
+			return "", userErrorf("This device is no longer on the network.")
 		}
 
-		log.Printf("Peer %v is selected by peer %v\n", peerId, peerInfo.Name)
+		slog.Debug("connecting", "peer", peerInfo.Name)
 
-		dialer := &transport.Dialer{}
+		self := a.discovery.Self()
+		if peerInfo.Version != self.Version {
+			return "", updateNeeded(peerInfo, self.Version)
+		}
+		dialer := &transport.Dialer{Identity: a.identity}
 
-		conn, err := dialer.Dial(a.ctx, *peerInfo, a.selfPeer)
+		conn, err := dialer.Dial(a.ctx, peerInfo, &self)
 
 		if err != nil {
-			return fmt.Errorf("peer %v dial error: %v", peerId, err)
+			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
+			return "", connectError(err, peerInfo)
 		}
+		a.noteName(conn.PeerInfo())
 		config := transport2.DefaultConfig()
 
-		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config)
+		selectedPeerSession = session.NewPeerSession(a.ctx, conn, config, outgoingEvents{app: a})
 
-		selectedPeerSession.Start(a.settings.DownloadPath)
-		log.Printf("Here before registering session\n")
+		selectedPeerSession.Start(a.currentSettings().DownloadPath)
 		a.RegisterSession(selectedPeerSession)
 	}
 
 	transferId := uuid.NewString()
 
-	err := a.transferFileToPeer(selectedPeerSession, filePaths, transferId)
-
-	return err
+	return a.transferFileToPeer(selectedPeerSession, filePaths, transferId)
 }
 
-func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []string, transferId string) error {
+func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []string, transferId string) (string, error) {
 
 	peerId := peerSession.GetPeerInfo().ID
-	startingTime := time.Now()
 	err := peerSession.SendToPeer(transferId, filePaths)
+	if errors.Is(err, session.ErrNoAnswer) {
+		slog.Info("no answer to the offer", "peerId", peerId, "transferId", transferId)
+		a.notify(uuid.NewString(), "No answer from "+displayName(peerSession.GetPeerInfo()), "Nobody accepted the files.")
+		a.emit("transfer-unanswered", map[string]string{"peerId": peerId, "transferId": transferId})
+		return offerUnanswered, nil
+	}
+	if errors.Is(err, session.ErrDeclined) {
+		return offerDeclined, nil
+	}
 
 	if err != nil {
 		_ = peerSession.Stop()
-		delete(peerSessions, peerId)
+		a.removeSession(peerId, peerSession)
 
-		//runtime.EventsEmit(a.ctx, "peer-disconnected", selectedPeerSession.)
-		log.Printf("Peer disconnected %v\n During sending", peerId)
-		a.discovery.RemovePeerById(peerId)
-		return err
+		slog.Warn("cannot offer files", "peerId", peerId, "err", err)
+		return "", userErrorf("The connection to %s was lost before the transfer started.", displayName(peerSession.GetPeerInfo()))
 	}
 
-	log.Printf("Total taken Time %v\n", time.Since(startingTime).Seconds())
-
-	log.Printf("Sent successfully")
-
-	return nil
+	return offerAccepted, nil
 }
 
 func (a *App) PickFiles() ([]string, error) {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select files to send",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "File", Pattern: "*.*"},
-		},
+		// No filter: on macOS "*.*" matches nothing, and on Linux it hides
+		// files without an extension.
+		Title:            "Select files to send",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {
@@ -311,11 +356,12 @@ func (a *App) PickFiles() ([]string, error) {
 
 func (a *App) PickFolder() ([]string, error) {
 	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select a folders to send",
+		Title:            "Select a folders to send",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {
-		log.Printf("Error opening folders: %v\n", err)
+		slog.Error("cannot open folder dialog", "err", err)
 		return nil, err
 	}
 
@@ -343,163 +389,154 @@ func (a *App) GetSettings() (*Settings, error) {
 	return settings, nil
 }
 
-func (a *App) SaveSettings(updatedSettings *Settings) error {
-	log.Printf("Saving settings file %v\n", updatedSettings.IsPermissionRequiredToSendFiles)
+// updateSettings applies change to the saved settings, writes them, and makes
+// them current for the running app, so a change takes effect without a
+// restart.
+func (a *App) updateSettings(change func(*Settings)) error {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+
 	settings, err := a.GetSettings()
 	if err != nil {
 		return err
 	}
+	change(settings)
 
-	settings.DownloadPath = updatedSettings.DownloadPath
-	settings.UserName = updatedSettings.UserName
-	settings.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
-
-	data, err := json.MarshalIndent(updatedSettings, "", "  ")
+	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
 	settingsFilePath, err := getSettingsFilePath()
-
 	if err != nil {
 		return err
 	}
-
-	err = os.WriteFile(*settingsFilePath, data, 0600)
-
-	if err != nil {
-		log.Printf("Error while writing settings file %v\n", err)
+	if err := os.WriteFile(*settingsFilePath, data, 0600); err != nil {
+		slog.Error("cannot write settings", "err", err)
 		return err
 	}
 
+	a.settings = settings
 	return nil
+}
+
+// currentSettings returns a copy of the settings in effect.
+func (a *App) currentSettings() Settings {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	return *a.settings
+}
+
+func (a *App) SaveSettings(updatedSettings *Settings) error {
+	err := a.updateSettings(func(s *Settings) {
+		if s.IsPermissionRequiredToSendFiles != updatedSettings.IsPermissionRequiredToSendFiles {
+			// Changing it in Settings is a deliberate choice: no notice needed.
+			s.ReceiveNoticeAnswered = true
+		}
+		s.DownloadPath = updatedSettings.DownloadPath
+		s.UserName = updatedSettings.UserName
+		s.IsPermissionRequiredToSendFiles = updatedSettings.IsPermissionRequiredToSendFiles
+	})
+	if err != nil {
+		return err
+	}
+	a.discovery.SetUserName(updatedSettings.UserName)
+	return nil
+}
+
+// AnswerReceiveNotice records the user's answer to the one-time notice about
+// receiving without being asked, turning "Ask before receiving" on if they
+// chose to.
+func (a *App) AnswerReceiveNotice(askBeforeReceiving bool) error {
+	return a.updateSettings(func(s *Settings) {
+		s.ReceiveNoticeAnswered = true
+		if askBeforeReceiving {
+			s.IsPermissionRequiredToSendFiles = true
+		}
+	})
 }
 
 func (a *App) PickDownloadFolder() (string, error) {
 	dialog, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select a folder to set as download directory",
+		Title:            "Select a folder to set as download directory",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {
 		return "", err
 	}
-	log.Printf("Dialog %v\n", dialog)
 	return dialog, err
 }
 
-func (a *App) GetTransferHistories() []transferHistory {
-	sentHistories, err := loadOrCreateTransferHistory()
-	if err != nil {
-		log.Printf("Error loading sent transfer history: %v\n", err)
-		return nil
-	}
-
-	return sentHistories
-}
-
+// ReceiveFilePermission answers a file request. Files says which items are
+// accepted when only some are; anything left out is declined.
 func (a *App) ReceiveFilePermission(peerId string, transferId string, permResp FileReceivePermissionResponse) {
-
-	log.Printf("Receive File Permission %v %v %v \n", peerId, permResp, a.settings.DownloadPath)
-
-	filePermissionControl := &pb.Control{
-		Action:  pb.ControlAction_CONTROL_ACTION_HANDSHAKE_ACK,
-		Details: fmt.Sprintf("Files permission"),
-	}
-
-	if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_ALL
-		for rootId, _ := range permResp.Files {
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.InProgress)
-		}
-
-	} else if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_NONE {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_NONE
-		for rootId, _ := range permResp.Files {
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transfer.Rejected)
-		}
-	} else {
-		filePermissionControl.Mode = pb.PermissionMode_PERMISSION_MODE_PARTIAL
-		var controls []*pb.FileControl
-
-		for rootId, isAllowed := range permResp.Files {
-			var transferStatus transfer.Status
-
-			if isAllowed == true {
-				transferStatus = transfer.InProgress
-			} else {
-				transferStatus = transfer.Rejected
-			}
-
-			a.transferRegistry.UpdateTransferRegistryStatusByRootId(rootId, transferStatus)
-
-			controls = append(controls, &pb.FileControl{
-				FileId:  rootId,
-				Allowed: isAllowed,
-			})
-		}
-
-		filePermissionControl.Files = controls
-	}
-
-	permissionResponse := &pb.Message{
-		Version: int32(pb.Protocol_VERSION_V1),
-		Type:    pb.MessageType_MESSAGE_TYPE_CONTROL,
-		Id:      transferId,
-		Payload: &pb.Message_Control{
-			Control: filePermissionControl,
-		},
-	}
-
-	log.Printf("Transfer ID %v\n", transferId)
-	a.mu.Lock()
-	p, ok := a.pendingPermissions[transferId]
-	delete(a.pendingPermissions, transferId)
-	a.mu.Unlock()
-
+	request, ok := a.takeRequest(transferId)
 	if !ok {
-		log.Printf("Transfer Id %v not found\n", transferId)
+		slog.Warn("no pending request for this answer", "transferId", transferId)
 		return
 	}
-
-	// Let the session accept chunks only for what the user allowed, before
-	// the sender is told it may start.
-	switch filePermissionControl.Mode {
-	case pb.PermissionMode_PERMISSION_MODE_ALL:
-		p.session.AllowRoots(transferId, true, nil)
-	case pb.PermissionMode_PERMISSION_MODE_PARTIAL:
-		var allowed []string
-		for rootId, isAllowed := range permResp.Files {
-			if isAllowed {
-				allowed = append(allowed, rootId)
-			}
-		}
-		p.session.AllowRoots(transferId, false, allowed)
-	}
-	log.Printf("Permission Response %v\n", permissionResponse.GetPayload())
-
-	err := p.session.Send(permissionResponse, nil)
-	log.Printf("Sending permission response %v\n", permissionResponse.GetPayload())
-	if err != nil {
-		log.Printf("Error sending permission response: %v\n", err)
-		return
-	}
+	a.answerRequest(transferId, request, permResp)
 }
 
-func (a *App) ClearTransferHistory() {
-	err := clearTransferHistories()
-
-	if err != nil {
-		log.Printf("Error clearing transfer history: %v\n", err)
+// takeRequest removes an unanswered request, so it is answered only once.
+func (a *App) takeRequest(transferId string) (pendingPermission, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	request, ok := a.pendingPermissions[transferId]
+	delete(a.pendingPermissions, transferId)
+	if ok {
+		a.requestAnswered(transferId)
 	}
+	return request, ok
+}
+
+// expireRequest declines a request the user did not answer in time.
+func (a *App) expireRequest(transferId string) {
+	request, ok := a.takeRequest(transferId)
+	if !ok {
+		return
+	}
+	slog.Info("request expired", "transferId", transferId)
+	a.requestGone(transferId, request, "expired")
+	a.answerRequest(transferId, request, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_NONE,
+	})
+}
+
+// requestGone closes the request in the frontend. reason is "expired" or
+// "disconnected".
+func (a *App) requestGone(transferId string, request pendingPermission, reason string) {
+	a.emit("permission-expired", map[string]string{
+		"transfer_id": transferId,
+		"user_name":   request.session.GetPeerInfo().UserName,
+		"reason":      reason,
+	})
+}
+
+func (a *App) answerRequest(transferId string, request pendingPermission, permResp FileReceivePermissionResponse) {
+	peer := request.session.GetPeerInfo()
+	var accepted []string
+	for _, r := range request.roots {
+		if permResp.Mode == pb.PermissionMode_PERMISSION_MODE_ALL ||
+			permResp.Mode == pb.PermissionMode_PERMISSION_MODE_PARTIAL && permResp.Files[r.GetId()] {
+			accepted = append(accepted, r.GetId())
+		} else {
+			a.record(peer, transferId, r.GetName(), directionReceived, statusDeclined)
+		}
+	}
+	if err := request.session.Answer(transferId, request.roots, accepted); err != nil {
+		slog.Error("cannot answer file request", "transferId", transferId, "err", err)
+		return
+	}
+	slog.Debug("answered file request", "transferId", transferId, "accepted", len(accepted))
 }
 
 func (a *App) DisconnectPeer(peerId string) {
-	peerSession, ok := peerSessions[peerId]
+	peerSession, ok := a.getSession(peerId)
 	if !ok {
-		log.Printf("Peer %v not found in peer sessions %v\n", peerId, peerSessions)
 		return
 	}
 	_ = peerSession.Stop()
-	delete(peerSessions, peerId)
-	log.Infof("Peer disconnected %v", peerId)
-	log.Printf("Peer List %v\n", a.ListPeers())
+	a.removeSession(peerId, peerSession)
+	slog.Debug("closed session", "peerId", peerId)
 }

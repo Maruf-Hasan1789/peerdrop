@@ -1,0 +1,87 @@
+name: Snap
+
+# Builds the Snap Store package. Download it from the run's page, under
+# "Artifacts". Start a build by hand with "Run workflow" on the Actions page.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    # These only apply to branches. Every version tag is built.
+    paths:
+      - "snap/**"
+      - "internal/app/snap.go"
+      - "internal/opener/portal.go"
+      - ".github/workflows/snap.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: snapcore/action-build@v1
+        id: build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: peerdrop-snap-${{ matrix.arch }}
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
+
+  # Starts the app in its sandbox. This cannot replace a test on a desktop: it
+  # does not transfer files, or use dialogs and notifications.
+  start:
+    name: Install and start
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: peerdrop-snap-amd64
+      - name: Install
+        run: |
+          sudo snap install --dangerous ./peerdrop_*.snap
+          snap connections peerdrop
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y xvfb xdotool dbus-x11 >/dev/null
+      - name: Start
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          export DISPLAY=:99 PEERDROP_LOG=debug
+          Xvfb :99 -screen 0 1280x900x24 &
+          sleep 2
+          snap run peerdrop >app.log 2>&1 &
+          opened=no
+          for _ in $(seq 60); do
+            if xdotool search --onlyvisible --name '^PeerDrop$' >/dev/null 2>&1; then opened=yes; break; fi
+            sleep 1
+          done
+          sleep 5
+          echo "--- app log"; cat app.log
+          echo "--- settings"
+          settings="$(find "$HOME/snap/peerdrop" -name settings.json | head -n 1)"
+          cat "$settings"
+          echo "--- blocked by the sandbox"
+          sudo journalctl -k --no-pager | grep -i 'apparmor="DENIED".*peerdrop' | tail -n 20 || true
+          test "$opened" = yes || { echo "The window did not open."; exit 1; }
+          pgrep -f bin/peerdrop >/dev/null || { echo "The app stopped."; exit 1; }
+          grep -qF "\"$HOME/Downloads\"" "$settings" || { echo "Wrong download folder."; exit 1; }

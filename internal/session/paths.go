@@ -130,12 +130,19 @@ func truncateName(name string, max int) string {
 	if len(ext) > 32 {
 		ext = ""
 	}
-	stem := name[:len(name)-len(ext)]
-	limit := max - len(ext)
-	for limit > 0 && !utf8.RuneStart(stem[limit]) {
-		limit--
+	return truncateStem(name[:len(name)-len(ext)], max-len(ext)) + ext
+}
+
+// truncateStem shortens s to at most max bytes without splitting a UTF-8
+// character.
+func truncateStem(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return strings.TrimRight(stem[:limit], ". ") + ext
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return strings.TrimRight(s[:max], ". ")
 }
 
 func hasDriveLetter(p string) bool {

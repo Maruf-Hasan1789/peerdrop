@@ -37,7 +37,11 @@ func numberedName(name string, n int) string {
 		return name
 	}
 	stem, ext := splitExt(name)
-	return fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	suffix := fmt.Sprintf(" (%d)%s", n, ext)
+	if len(suffix) >= maxNameBytes {
+		return truncateName(name, maxNameBytes-10) + fmt.Sprintf(" (%d)", n)
+	}
+	return truncateStem(stem, maxNameBytes-len(suffix)) + suffix
 }
 
 // createUniqueFile creates a new file named name inside dir, or the first
@@ -75,6 +79,50 @@ func createUniqueDir(dir, name string) (string, error) {
 		if !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
+	}
+	return "", fmt.Errorf("no free name for folder %q in %q", name, dir)
+}
+
+// stageSuffix marks files and folders that are still being received.
+const stageSuffix = ".peerdrop-part"
+
+// stageName is the temporary name for something called name, leaving room
+// for a number.
+func stageName(name string) string {
+	return truncateStem(name, maxNameBytes-len(stageSuffix)-len(" (999)")) + stageSuffix
+}
+
+// moveToUniqueFile renames the file at from to name inside dir, or the first
+// free "name (n)", never replacing anything.
+func moveToUniqueFile(from, dir, name string) (string, error) {
+	// Claim the name with an empty file, then replace that.
+	f, path, err := createUniqueFile(dir, name)
+	if err != nil {
+		return "", err
+	}
+	_ = f.Close()
+	if err := os.Rename(from, path); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+// moveToUniqueDir does the same for a folder. Windows cannot rename onto an
+// existing folder, so this takes the first name that does not exist. If one
+// appears in between, the rename fails, or at worst replaces an empty folder.
+func moveToUniqueDir(from, dir, name string) (string, error) {
+	for n := 0; n < maxNameAttempts; n++ {
+		path, err := SafeJoin(dir, numberedName(name, n))
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Lstat(path); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return path, os.Rename(from, path)
 	}
 	return "", fmt.Errorf("no free name for folder %q in %q", name, dir)
 }

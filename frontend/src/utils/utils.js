@@ -1,3 +1,4 @@
+export {formatBytes} from "./format.js";
 
 const TOAST_ICONS = {info: "info", success: "check_circle", error: "error"};
 
@@ -84,13 +85,4 @@ export function initialsOf(name) {
         return parts[0].slice(0, 2).toUpperCase();
     }
     return (parts[0][0] + parts[1][0]).toUpperCase();
-}
-
-export function formatBytes(bytes) {
-    const n = Number(bytes);
-    if (!Number.isFinite(n) || n <= 0) return "0 B";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
-    const v = n / Math.pow(1024, i);
-    return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }

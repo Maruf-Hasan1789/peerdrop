@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/discovery"
 )
@@ -29,6 +30,11 @@ var (
 	ErrMalformedFrame = errors.New("malformed frame")
 )
 
+// writeTimeout is how long one frame may take to send. Keepalive does not
+// notice a dead peer while data is waiting to be delivered to it. A chunk is
+// half a megabyte, so only a stalled connection gets here.
+const writeTimeout = 60 * time.Second
+
 type connRole int
 
 const (
@@ -41,6 +47,8 @@ type Connection interface {
 	Receive() ([]byte, []byte, error)
 	Close() error
 	PeerInfo() discovery.Peer
+	// ForPairing reports whether this connection is for pairing, not files.
+	ForPairing() bool
 }
 
 type tcpConnection struct {
@@ -48,6 +56,10 @@ type tcpConnection struct {
 	peer discovery.Peer
 	mu   sync.Mutex
 	role connRole
+
+	pairing bool
+
+	writeTimeout time.Duration // 0 means the default
 }
 
 func NewTCPConnection(conn net.Conn, peer discovery.Peer, role connRole) Connection {
@@ -66,19 +78,28 @@ func (conn *tcpConnection) Send(header []byte, payload []byte) error {
 		return fmt.Errorf("%w: header %d bytes, frame %d bytes", ErrFrameTooLarge, headerLen, totalLen)
 	}
 
-	var prefix [8]byte
-	binary.BigEndian.PutUint32(prefix[:4], uint32(totalLen))
-	binary.BigEndian.PutUint32(prefix[4:8], uint32(headerLen))
-
-	buffers := net.Buffers{
-		prefix[:],
-		header,
-		payload,
+	// One write for both, as each write is encrypted and sent separately.
+	head := make([]byte, 0, 8+headerLen)
+	head = binary.BigEndian.AppendUint32(head, uint32(totalLen))
+	head = binary.BigEndian.AppendUint32(head, uint32(headerLen))
+	head = append(head, header...)
+	buffers := net.Buffers{head}
+	if payloadLen > 0 {
+		buffers = append(buffers, payload)
 	}
 
-	_, err := buffers.WriteTo(conn.conn)
-
-	return err
+	timeout := conn.writeTimeout
+	if timeout == 0 {
+		timeout = writeTimeout
+	}
+	_ = conn.conn.SetWriteDeadline(time.Now().Add(timeout))
+	if _, err := buffers.WriteTo(conn.conn); err != nil {
+		// Part of the frame may be out, so nothing after it would make
+		// sense. Closing also ends the read loop.
+		_ = conn.conn.Close()
+		return err
+	}
+	return nil
 }
 
 func (conn *tcpConnection) Receive() ([]byte, []byte, error) {
@@ -121,6 +142,10 @@ func (conn *tcpConnection) receive(maxTotal uint32) ([]byte, []byte, error) {
 
 func (conn *tcpConnection) Close() error {
 	return conn.conn.Close()
+}
+
+func (conn *tcpConnection) ForPairing() bool {
+	return conn.pairing
 }
 
 func (conn *tcpConnection) PeerInfo() discovery.Peer {

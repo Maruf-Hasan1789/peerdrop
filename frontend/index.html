@@ -86,6 +86,19 @@
         </header>
 
         <div class="workspace-body">
+            <!-- One-time notice for people who receive files without being asked -->
+            <section id="receive-notice" class="notice" aria-labelledby="receive-notice-title" hidden>
+                <svg class="notice-icon pd-icon" aria-hidden="true"><use href="/icons/ui.svg#shield"></use></svg>
+                <div class="notice-text">
+                    <h2 id="receive-notice-title" class="notice-title">Anyone on your network can send you files without asking</h2>
+                    <p class="notice-hint">You can change this any time in Settings.</p>
+                </div>
+                <div class="notice-actions">
+                    <button type="button" id="receive-notice-keep" class="btn-ghost-pd">Keep as is</button>
+                    <button type="button" id="receive-notice-ask" class="btn-primary-pd">Ask me first</button>
+                </div>
+            </section>
+
             <!-- Composer: drop zone + selected files -->
             <section class="composer" aria-label="Prepare files to send">
                 <div id="selected-peer-card" class="recipient-line empty-state" aria-live="polite">
@@ -95,6 +108,7 @@
                     </span>
                     <span id="selected-peer-name" class="recipient-name">Choose a nearby device</span>
                     <span id="selected-peer-status" class="recipient-status">Select a device from the list to send files.</span>
+                    <button type="button" id="pair-btn" class="recipient-pair btn-ghost-pd btn-sm" title="Compare a code with this device to trust it" hidden>Pair</button>
                     <button type="button" id="clear-selection" class="recipient-clear" style="display: none;"
                             aria-label="Clear selection" title="Clear selection">
                         <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg>
@@ -147,6 +161,10 @@
             <section class="transfers-panel" aria-labelledby="transfers-heading">
                 <div class="transfers-head">
                     <h2 class="panel-title" id="transfers-heading">Transfers</h2>
+                    <div class="transfers-actions">
+                        <button type="button" id="clear-done" class="btn-ghost-pd" hidden>Clear finished</button>
+                        <button type="button" id="cancel-all" class="btn-ghost-pd" hidden>Cancel all</button>
+                    </div>
                     <div class="tabs" role="tablist" aria-label="Filter transfers">
                         <button type="button" class="tab active" role="tab" data-filter="all" aria-selected="true">
                             All <span id="all-count" class="tab-count">0</span>
@@ -162,7 +180,7 @@
                         </button>
                     </div>
                 </div>
-                <div id="transfers-body" class="transfers-body" data-filter="all" role="tabpanel" tabindex="0" aria-label="All transfers">
+                <div id="transfers-body" class="transfers-body" data-filter="all" role="tabpanel" tabindex="0" aria-labelledby="transfer-filter-all">
                     <div id="transfer-list" class="transfer-list" data-dir="send"></div>
                     <div id="receive-list" class="transfer-list" data-dir="receive"></div>
                     <div id="failed-list" class="transfer-list" data-dir="failed"></div>
@@ -185,6 +203,10 @@
             <button type="button" class="modal-nav-item active" data-section="general">
                 <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#tune"></use></svg>
                 <span>General</span>
+            </button>
+            <button type="button" class="modal-nav-item" data-section="devices">
+                <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#verified_user"></use></svg>
+                <span>Trusted devices</span>
             </button>
             <button type="button" class="modal-nav-item" data-section="about" id="nav-about">
                 <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#info"></use></svg>
@@ -273,6 +295,18 @@
                     </div>
                 </div>
 
+                <!-- Trusted devices -->
+                <div id="settings-devices" class="settings-section">
+                    <div id="trusted-list" class="settings-group" hidden>
+                        <!-- Rows inserted by trust.js -->
+                    </div>
+                    <div id="trusted-empty" class="history-empty">
+                        <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#verified_user"></use></svg>
+                        <p class="empty-title">No trusted devices yet</p>
+                        <p class="empty-hint">Select a device in the main window, then choose Pair.</p>
+                    </div>
+                </div>
+
                 <!-- About -->
                 <div id="settings-about" class="settings-section">
                     <div id="aboutPage" class="about">
@@ -280,7 +314,7 @@
                             <svg class="about-logo" aria-hidden="true"><use href="/icons/ui.svg#peerdrop"></use></svg>
                             <div class="about-hero-text">
                                 <h3 class="about-name">PeerDrop</h3>
-                                <span id="aboutVersion" class="about-version">Version 0.1.0</span>
+                                <span id="aboutVersion" class="about-version">Version %APP_VERSION% beta</span>
                                 <p id="aboutDescription" class="about-description">
                                     This app began as a spark of an idea from Farhan and was crafted into reality by Maruf.
                                 </p>
@@ -376,9 +410,35 @@
     </div>
 </div>
 
+<!-- Pairing (must be answered: not dismissible) -->
+<div id="pairing-modal" class="modal-overlay">
+    <div class="modal modal-pairing" role="alertdialog" aria-modal="true" aria-labelledby="pairing-title" aria-describedby="pairing-lookalike pairing-code pairing-question">
+        <header class="request-header">
+            <div class="peer-avatar request-avatar" id="pairing-avatar" aria-hidden="true"></div>
+            <div class="modal-heading">
+                <h2 class="modal-title" id="pairing-title">Pair</h2>
+                <p class="modal-subtitle">Compare this code with the other screen</p>
+            </div>
+        </header>
+        <p id="pairing-lookalike" class="trust-line is-warning" hidden>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#warning"></use></svg>
+            <span>Same name as a device you trust, but a different device.</span>
+        </p>
+        <div class="pairing-body">
+            <p role="group" id="pairing-code" class="pairing-code"></p>
+            <p id="pairing-question" class="pairing-hint">Only confirm if both codes match. If they differ, cancel pairing to avoid trusting the wrong device.</p>
+            <p id="pairing-waiting" class="pairing-hint" role="status" hidden></p>
+        </div>
+        <footer class="modal-footer">
+            <button type="button" class="btn-secondary-pd" id="pairing-cancel">Cancel</button>
+            <button type="button" class="btn-primary-pd" id="pairing-confirm">Codes match</button>
+        </footer>
+    </div>
+</div>
+
 <!-- Incoming file request (must be answered: not dismissible) -->
 <div id="permission-modal" class="modal-overlay">
-    <div class="modal modal-request" role="alertdialog" aria-modal="true" aria-labelledby="permission-title" aria-describedby="permission-message">
+    <div class="modal modal-request" role="alertdialog" aria-modal="true" aria-labelledby="permission-title" aria-describedby="permission-message permission-trust permission-space">
         <header class="request-header">
             <div class="peer-avatar request-avatar" id="permission-avatar" aria-hidden="true"></div>
             <div class="modal-heading">
@@ -386,6 +446,8 @@
                 <p class="modal-subtitle" id="permission-message"></p>
             </div>
         </header>
+
+        <p id="permission-trust" class="trust-line"></p>
 
         <div class="request-toolbar">
             <label class="check-row">
@@ -398,6 +460,11 @@
         <ul class="pm-files">
             <!-- File rows inserted by receiver.js -->
         </ul>
+
+        <p id="permission-space" class="trust-line is-warning space-line" role="status" hidden>
+            <svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#warning"></use></svg>
+            <span id="permission-space-text"></span>
+        </p>
 
         <footer class="modal-footer">
             <button type="button" class="btn-secondary-pd" id="deny-btn">Decline</button>

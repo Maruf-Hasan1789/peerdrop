@@ -1,0 +1,66 @@
+# The Snap Store package. See "Snap Store" in docs/development-guide.md.
+name: peerdrop
+title: PeerDrop
+summary: Send files to devices on your local network
+description: |
+  PeerDrop sends files and folders directly between computers on the same
+  network. Nothing is uploaded to the internet, and you don't need an account.
+
+  - Transfers are encrypted, and every file is checked when it arrives
+  - You are asked before receiving files
+  - Pair your devices once by comparing a 6-digit code
+  - Interrupted transfers continue where they stopped
+  - Works between Ubuntu and macOS
+
+  PeerDrop must be open on both devices. If a firewall is on, allow
+  connections from your local network.
+
+  To send files from USB sticks and other drives, allow access to them:
+  `sudo snap connect peerdrop:removable-media`
+adopt-info: peerdrop # the version comes from wails.json
+license: MIT
+website: https://github.com/Maruf-Hasan1789/peerdrop
+source-code: https://github.com/Maruf-Hasan1789/peerdrop
+issues: https://github.com/Maruf-Hasan1789/peerdrop/issues
+
+base: core24
+grade: stable
+confinement: strict
+compression: lzo # starts faster than the default
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  peerdrop:
+    command: bin/peerdrop
+    extensions: [gnome] # the libraries that draw the window
+    plugs:
+      - network # connect to other devices
+      - network-bind # be found by them, and receive files
+      - home # send files, and save them in Downloads
+      - removable-media # USB sticks; users have to allow this one
+
+parts:
+  peerdrop:
+    plugin: nil
+    source: .
+    build-snaps:
+      - go/1.26/stable
+      - node/22/stable
+    build-packages:
+      - build-essential
+      - pkg-config
+      - libgtk-3-dev
+      - libwebkit2gtk-4.1-dev
+    build-environment:
+      # The copied source belongs to another user, which Git refuses to read.
+      - GOFLAGS: -buildvcs=false
+    override-build: |
+      craftctl set version="$(node -p 'require("./wails.json").info.productVersion')"
+      wails="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+      GOBIN="$PWD/tools" go install "github.com/wailsapp/wails/v2/cmd/wails@$wails"
+      rm -rf build/bin frontend/node_modules
+      tools/wails build -tags webkit2_41 -trimpath
+      install -Dm755 build/bin/peerdropApp "$CRAFT_PART_INSTALL/bin/peerdrop"

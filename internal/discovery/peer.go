@@ -5,15 +5,18 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/Maruf-Hasan1789/peerdrop/internal/identity"
 	"github.com/Maruf-Hasan1789/peerdrop/internal/utils"
 	"github.com/grandcat/zeroconf"
 )
 
-type ActivePeers struct {
-	Peers []*Peer
-}
+// ProtocolVersion is announced and exchanged when connecting. Devices only
+// exchange files if it is the same on both.
+const ProtocolVersion = "3"
 
 type Peer struct {
 	ID        string
@@ -31,6 +34,13 @@ type PeerDTO struct {
 	Port      int      `json:"port"`
 	Version   string   `json:"version"`
 	UserName  string   `json:"user_name"`
+	// Compatible is false if one of the devices must be updated first.
+	Compatible bool `json:"compatible"`
+	// Trusted is true if the user has paired with the device.
+	Trusted bool `json:"trusted"`
+	// Lookalike is true if it is not trusted but has the name of a device
+	// that is.
+	Lookalike bool `json:"lookalike"`
 }
 
 func ToPeerDTO(p Peer) PeerDTO {
@@ -40,68 +50,87 @@ func ToPeerDTO(p Peer) PeerDTO {
 	}
 
 	return PeerDTO{
-		ID:        p.ID,
-		Name:      p.Name,
-		Addresses: addrs,
-		Port:      p.Port,
-		Version:   p.Version,
-		UserName:  p.UserName,
+		ID:         p.ID,
+		Name:       p.Name,
+		Addresses:  addrs,
+		Port:       p.Port,
+		Version:    p.Version,
+		UserName:   p.UserName,
+		Compatible: p.Version == ProtocolVersion,
 	}
 }
 
-func NewPeerFromEntry(e *zeroconf.ServiceEntry) *Peer {
-	//log.Printf("NewPeerFromEntry %v\n", e.Text)
-	userName := parseUserName(e.Text)
+// sameAs reports whether nothing the app uses has changed. The order of
+// addresses varies between announcements.
+func (p Peer) sameAs(q Peer) bool {
+	if p.UserName != q.UserName || p.Port != q.Port || p.Version != q.Version || len(p.Addresses) != len(q.Addresses) {
+		return false
+	}
+	for _, a := range p.Addresses {
+		if !slices.ContainsFunc(q.Addresses, a.Equal) {
+			return false
+		}
+	}
+	return true
+}
 
-	if len(userName) == 0 {
+// OlderThan reports whether p uses an older protocol than version.
+func (p Peer) OlderThan(version string) bool {
+	a, errA := strconv.Atoi(p.Version)
+	b, errB := strconv.Atoi(version)
+	return errA != nil || errB == nil && a < b
+}
+
+func NewPeerFromEntry(e *zeroconf.ServiceEntry) Peer {
+	userName := textValue(e.Text, "user_name=")
+	if userName == "" {
 		userName = e.Instance
 	}
-	return &Peer{
-		ID:        peerID(e.Instance + e.Service + e.Domain),
+	version := textValue(e.Text, "version=")
+	if version == "" {
+		version = "unknown"
+	}
+	// Anyone can announce any ID. It is only proven when connecting.
+	id := textValue(e.Text, "id=")
+	if !identity.ValidID(id) {
+		id = legacyID(e.Instance + e.Service + e.Domain)
+	}
+	return Peer{
+		ID:        id,
 		Name:      e.Instance,
 		Addresses: append(e.AddrIPv4, e.AddrIPv6...),
 		Port:      e.Port,
-		Version:   parseVersion(e.Text),
+		Version:   version,
 		UserName:  userName,
 	}
 }
 
-func parseUserName(text []string) string {
+// textValue returns what follows prefix in the announced text records.
+func textValue(text []string, prefix string) string {
 	for _, t := range text {
-		if strings.HasPrefix(t, "user_name=") {
-			return strings.TrimPrefix(t, "user_name=")
+		if v, ok := strings.CutPrefix(t, prefix); ok {
+			return v
 		}
 	}
-
 	return ""
 }
 
-func peerID(instanceName string) string {
+// legacyID lists devices with a version that has no permanent key yet. It
+// never equals the ID of a key.
+func legacyID(instanceName string) string {
 	h := sha1.Sum([]byte(instanceName))
-
 	return hex.EncodeToString(h[:8])
 }
 
-func parseVersion(txt []string) string {
-	for _, t := range txt {
-		if strings.HasPrefix(t, "version=") {
-			return strings.TrimPrefix(t, "version=")
-		}
-	}
-
-	return "unknown"
-}
-
-func GetSelfPeer(port int) *Peer {
+// GetSelfPeer describes this device. id comes from its identity.
+func GetSelfPeer(id string, port int) Peer {
 	instanceName := fmt.Sprintf("peerdrop-%s", utils.GetHostname())
-	serviceName := "_peerdrop._tcp"
-	domain := "local."
 
-	return &Peer{
-		ID:        peerID(instanceName + serviceName + domain),
+	return Peer{
+		ID:        id,
 		Name:      instanceName,
 		Addresses: utils.GetLocalIps(),
 		Port:      port,
-		Version:   parseVersion([]string{"version=1"}),
+		Version:   ProtocolVersion,
 	}
 }

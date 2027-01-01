@@ -3,13 +3,50 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb"
 )
 
-func newTestReceiver() *PeerSession {
-	return &PeerSession{rootDirs: make(map[string]string), created: make(map[string][]string)}
+// testReceiver saves files without a connection.
+type testReceiver struct {
+	*receiver
+	t *testing.T
+}
+
+func newTestReceiver(t *testing.T, downloads string) testReceiver {
+	rcv := newReceiver(nil)
+	rcv.downloadPath = downloads
+	return testReceiver{rcv, t}
+}
+
+// create makes the temporary files for paths inside entry.
+func (r testReceiver) create(entry *pb.RootEntry, paths ...string) (*incomingRoot, error) {
+	root := newIncomingRoot("t", entry)
+	for _, p := range paths {
+		f, err := r.createFile(root, &pb.FileMeta{Path: p})
+		if err != nil {
+			return root, err
+		}
+		f.Close()
+	}
+	return root, nil
+}
+
+// save creates the files and gives the root its real name, relative to the
+// downloads.
+func (r testReceiver) save(entry *pb.RootEntry, paths ...string) string {
+	r.t.Helper()
+	root, err := r.create(entry, paths...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	path, err := r.publish(root)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return rel(r.t, r.downloadPath, path)
 }
 
 func fileRoot(name string) *pb.RootEntry {
@@ -31,16 +68,11 @@ func rel(t *testing.T, base, path string) string {
 
 func TestSingleFileSavedDirectlyInDownloads(t *testing.T) {
 	dl := t.TempDir()
-	p := newTestReceiver()
-	root := fileRoot("report.pdf")
-
-	f, path, err := p.createIncomingFile(root, &pb.FileMeta{Path: "report.pdf"}, dl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if got := rel(t, dl, path); got != "report.pdf" {
+	if got := newTestReceiver(t, dl).save(fileRoot("report.pdf"), "report.pdf"); got != "report.pdf" {
 		t.Errorf("saved at %q, want report.pdf", got)
+	}
+	if got := listDir(t, dl); len(got) != 1 {
+		t.Errorf("downloads contain %q", got)
 	}
 }
 
@@ -49,12 +81,7 @@ func TestExistingFileIsKeptAndNewOneNumbered(t *testing.T) {
 	existing := filepath.Join(dl, "report.pdf")
 	os.WriteFile(existing, []byte("mine"), 0644)
 
-	f, path, err := newTestReceiver().createIncomingFile(fileRoot("report.pdf"), &pb.FileMeta{Path: "report.pdf"}, dl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if got := rel(t, dl, path); got != "report (1).pdf" {
+	if got := newTestReceiver(t, dl).save(fileRoot("report.pdf"), "report.pdf"); got != "report (1).pdf" {
 		t.Errorf("saved at %q, want report (1).pdf", got)
 	}
 	if data, _ := os.ReadFile(existing); string(data) != "mine" {
@@ -65,23 +92,28 @@ func TestExistingFileIsKeptAndNewOneNumbered(t *testing.T) {
 func TestFolderSavedAsFolder(t *testing.T) {
 	dl := t.TempDir()
 	os.Mkdir(filepath.Join(dl, "Photos"), 0755) // already taken
-	p := newTestReceiver()
-	root := dirRoot("Photos")
-
-	var paths []string
-	for _, rp := range []string{"a.jpg", "trip/b.jpg", `trip\c.jpg`} {
-		f, path, err := p.createIncomingFile(root, &pb.FileMeta{Path: rp}, dl)
-		if err != nil {
-			t.Fatalf("%s: %v", rp, err)
-		}
-		f.Close()
-		paths = append(paths, rel(t, dl, path))
+	got := newTestReceiver(t, dl).save(dirRoot("Photos"), "a.jpg", "trip/b.jpg", `trip\c.jpg`)
+	if got != "Photos (1)" {
+		t.Errorf("saved at %q, want Photos (1)", got)
 	}
-	want := []string{"Photos (1)/a.jpg", "Photos (1)/trip/b.jpg", "Photos (1)/trip/c.jpg"}
-	for i := range want {
-		if paths[i] != want[i] {
-			t.Errorf("file %d saved at %q, want %q", i, paths[i], want[i])
+	for _, f := range []string{"a.jpg", "trip/b.jpg", "trip/c.jpg"} {
+		if _, err := os.Stat(filepath.Join(dl, got, filepath.FromSlash(f))); err != nil {
+			t.Error(err)
 		}
+	}
+}
+
+// A name of the longest allowed length must still fit with a suffix.
+func TestLongestNameCanBeStagedAndNumbered(t *testing.T) {
+	dl := t.TempDir()
+	name := strings.Repeat("a", maxNameBytes-4) + ".txt"
+	for range 2 {
+		if got := newTestReceiver(t, dl).save(fileRoot(name), name); len(got) > maxNameBytes || !strings.HasSuffix(got, ".txt") {
+			t.Errorf("saved with a name of %d bytes", len(got))
+		}
+	}
+	if got := listDir(t, dl); len(got) != 2 {
+		t.Errorf("%d files, want 2", len(got))
 	}
 }
 
@@ -103,10 +135,9 @@ func TestHostileNamesStayInsideDownloads(t *testing.T) {
 		{dirRoot("Inside"), `C:\evil.txt`},
 	}
 	for _, h := range hostile {
-		f, path, err := newTestReceiver().createIncomingFile(h.root, &pb.FileMeta{Path: h.path}, dl)
+		root, err := newTestReceiver(t, dl).create(h.root, h.path)
 		if err == nil {
-			f.Close()
-			t.Errorf("root %q path %q: accepted at %q", h.root.Name, h.path, path)
+			t.Errorf("root %q path %q: accepted at %q", h.root.Name, h.path, root.stage)
 		}
 	}
 

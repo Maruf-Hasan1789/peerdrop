@@ -1,5 +1,6 @@
 import {ClearTransferHistory, GetTransferHistories} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
+import {savedButtonsHtml} from "../transfer/saved";
 import {closeModal, onModalDismiss, openModal} from "./modal";
 
 const MODAL_ID = "transfer-history-modal";
@@ -42,8 +43,15 @@ function isSent(item) {
     return (item.transfer_type || "").toUpperCase() === "SENT";
 }
 
-function isCompleted(item) {
-    return (item.status || "").toUpperCase() === "COMPLETED";
+const STATUS_VIEW = {
+    COMPLETED: ["Completed", "is-ok"],
+    DECLINED: ["Declined", ""],
+    CANCELLED: ["Cancelled", ""],
+    FAILED: ["Failed", "is-failed"],
+};
+
+function statusView(item) {
+    return STATUS_VIEW[(item.status || "").toUpperCase()] || STATUS_VIEW.FAILED;
 }
 
 function dayKey(ms) {
@@ -72,7 +80,7 @@ function timeLabel(ms) {
 
 function rowHtml(item) {
     const sent = isSent(item);
-    const ok = isCompleted(item);
+    const [statusText, statusClass] = statusView(item);
     const type = fileTypeOf(item.file_name);
     const peer = escapeHtml(item.peer || "Unknown device");
     return `
@@ -90,9 +98,10 @@ function rowHtml(item) {
                     <span class="history-peer">${peer}</span>
                 </span>
             </div>
+            ${item.saved_id ? `<div class="history-actions">${savedButtonsHtml(item.saved_id, item.openable, item.file_name)}</div>` : ""}
             <div class="history-side">
                 <span class="history-time">${timeLabel(item.time_stamp)}</span>
-                <span class="status-dot ${ok ? "is-ok" : "is-failed"}">${ok ? "Completed" : "Failed"}</span>
+                <span class="status-dot ${statusClass}">${statusText}</span>
             </div>
         </div>`;
 }

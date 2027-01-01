@@ -1,7 +1,7 @@
 # PeerDrop
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.24+-green)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-green)](https://golang.org)
 [![Wails](https://img.shields.io/badge/Wails-v2-blueviolet)](https://wails.io)
 [![Latest Release](https://img.shields.io/github/v/release/Maruf-Hasan1789/peerdrop?include_prereleases)](https://github.com/Maruf-Hasan1789/peerdrop/releases)
 
@@ -41,11 +41,18 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 
 * ⚡ Fast file transfer over local network (No Http)
 * 🌐 Automatic peer discovery using **mDNS**
-* 📁 Multiple file selection
-* 🖥 Cross-platform support (Windows, Linux)
+* 🔒 Encrypted transfers (TLS 1.3)
+* 🤝 Pairing with a 6-digit code, and trusted devices
+* 📁 Send several files and folders at once
+* ⏱ Speed and time remaining, with cancel and resume
+* 📂 Open received files, or show them in their folder
+* 💾 A warning before accepting more than fits on the disk
+* 🔔 System notifications for requests and finished transfers
+* 📴 Works without internet
+* 🖥 Cross-platform support (macOS, Windows, Linux)
 * 🧩 Minimal and intuitive UI
 
-> **Note:** Encryption is **not yet implemented**. Transfers occur only over the local network. Avoid untrusted networks.
+> **Note:** Anyone on the network can pick any display name. To be sure who you are sending to, **pair** the devices: select one, choose **Pair**, and compare the 6-digit code on both screens.
 
 ---
 
@@ -62,9 +69,9 @@ Download the latest pre-built releases here:
 |-----------------------------------|-------------------------------------------------|
 | **Backend Language**              | Go                                              |
 | **Desktop / UI Framework**        | Wails v2 (Vanilla JS + CSS)                     |
-| **Networking Protocol**           | TCP                                             |
+| **Networking Protocol**           | TLS 1.3 over TCP                                |
 | **Metadata Serialization**        | Protocol Buffers (used exclusively for headers) |
-| **File Transfer Method**          | Raw byte streaming over TCP                     |
+| **File Transfer Method**          | Raw byte streaming over TLS                     |
 | **Concurrency Model**             | Goroutines and channels                         |
 | **Peer Discovery**                | mDNS on local network                           |
 | **Build & Dependency Management** | Go modules + Wails build system                 |
@@ -73,7 +80,7 @@ Download the latest pre-built releases here:
 > PeerDrop uses a **hybrid transfer design**:
 >
 > * **Protobuf** handles metadata, handshake, and control messages for structured communication.
-> * **Raw TCP bytes** are used for transferring file chunks efficiently, reducing serialization overhead for large files.
+> * **Raw bytes** are used for transferring file chunks efficiently, reducing serialization overhead for large files.
 
 
 ## 🛠 Installation
@@ -82,13 +89,19 @@ Download the latest pre-built releases here:
 
 1. Download the `.deb` from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases)
 
-2. Install using:
+2. Install it from the folder you downloaded it to:
 
 ```bash
-sudo apt install ./peerdropapp_*.deb
+sudo apt install ./PeerDrop-*-linux-*.deb
 ```
 
-3. Install any required dependencies if prompted.
+3. Open **PeerDrop** from your applications.
+
+Needs Ubuntu 22.04 or later. If a firewall is on, allow connections from your local network, or other devices can't find you or send you files. With `ufw`, and a network such as 192.168.1.x:
+
+```bash
+sudo ufw allow from 192.168.1.0/24
+```
 
 ---
 
@@ -102,51 +115,66 @@ sudo apt install ./peerdropapp_*.deb
 
 ### macOS Installation
 
-1. **Install:** Open the `.dmg` and drag **PeerDrop** to your **Applications** folder.
+Needs macOS 12 or later, on Intel or Apple Silicon.
 
-2. **Authorize:**
+1. **Install:** Open the `.dmg` and drag **PeerDrop** to your **Applications** folder. If you have an older version, delete **peerdropApp** from there.
 
-* Open PeerDrop from Applications
-* When the "unidentified developer" warning appears, click **Done**
-* Go to **System Settings → Privacy & Security**
-* Scroll to the **Security** section
-* Click **Open Anyway**
-* Enter your password and click **Open**
+2. **Open PeerDrop** from Applications, and confirm that you want to open it.
 
-3. **Network Permission**
+3. **Allow access** when macOS asks:
 
-Allow **Local Network access** when prompted.
-This is required for PeerDrop to discover other devices using **mDNS**.
+* **Local Network:** needed to find other devices and send files
+* **Notifications:** tells you about requests and finished transfers while you use another app
 
-> **TIP:** Advanced users can bypass the security dialog using:
-
-```bash
-sudo xattr -rd com.apple.quarantine /Applications/peerdropApp.app
-```
+If you missed the question about notifications, turn them on in **System Settings → Notifications → PeerDrop**, then restart PeerDrop. Without them, PeerDrop comes to the front when someone wants to send you files.
 
 ---
 
 ## 🏗 Build from Source (Optional)
 
+Each [release](https://github.com/Maruf-Hasan1789/peerdrop/releases) also has its source code as a download.
+
 ### Prerequisites
 
-* Go 1.24+
-* Node.js 18+
-* Wails v2
+* Go 1.26 or later
+* Node.js 18 or later
+* Wails v2.17.7, and its folder in your `PATH`:
 
-### Build
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.7
+export PATH="$PATH:$(go env GOPATH)/bin"
+```
+
+On macOS, you also need Apple's command line tools: `xcode-select --install`.
+
+On Ubuntu 22.04 or later, you also need these libraries:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+### Get the code
 
 ```bash
 git clone https://github.com/Maruf-Hasan1789/peerdrop.git
 cd peerdrop
+```
+
+### Build
+
+On macOS and Windows:
+
+```bash
 wails build
 ```
 
-Binary will be generated in:
+On Ubuntu:
 
+```bash
+wails build -tags webkit2_41
 ```
-build/bin
-```
+
+The app is then in `build/bin`. To make a `.deb` on Ubuntu instead, run `./package_ubuntu.sh`.
 
 ---
 
@@ -157,7 +185,7 @@ If you want to run PeerDrop locally for development or contribute to the project
 ### Install Wails (if not installed)
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.7
 ```
 
 Verify installation:
@@ -177,7 +205,7 @@ cd ..
 wails dev
 ```
 
-This will start the backend and frontend in development mode with hot reload.
+This will start the backend and frontend in development mode with hot reload. On Ubuntu, use `wails dev -tags webkit2_41`.
 
 ---
 
@@ -201,7 +229,7 @@ peerdrop
 Detailed documentation is available in the **[docs](./docs)** directory.
 
 - **[Architecture](./docs/architecture.md)** – Learn about the internal structure, modules, and data flow.
-- **[File Transfer Protocol](./docs/file-transfer-protocol.md)** – Explanation of chunked file transfer, resume support, and network handling.
+- **[File Transfer Protocol](./docs/file-transfer-protocol.md)** – How files are offered, sent, verified and confirmed.
 - **[Development Guide](./docs/development-guide.md)** – Step-by-step setup, build instructions, and contribution guidelines.
 - **[FAQ](./docs/faq.md)** – Common questions and troubleshooting tips.
 

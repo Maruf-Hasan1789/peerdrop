@@ -1,36 +1,31 @@
 import {EventsOn} from "../../wailsjs/runtime";
 import {ListPeers} from "../../wailsjs/go/app/App";
-import {cancelTransfer, clearReceiverSelection, ongoingTransfers, receiverSelect, updateSendSummary} from "../transfer/sender";
+import {clearReceiverSelection, receiverSelect, updateSendSummary} from "../transfer/sender";
+import {startPairing} from "./trust";
 import {escapeHtml, initialsOf} from "../utils/utils";
 
 const peerListEl = document.getElementById("peer-list");
 const activePeerCount = document.getElementById("active-peer-count");
 const peerListEmpty = document.getElementById("peer-list-empty");
+const pairBtn = document.getElementById("pair-btn");
 const refreshBtn = document.getElementById("refresh-connected-peer-btn");
 
 EventsOn("peer-connected", (peer) => {
     console.log("Peer Added from frontend")
     peersMap.set(peer.id, peer);
     updatePeerListUI();
+    if (receiverSelect.value === peer.id) renderSelectedPeer(peer); // it may have a new name
     console.log("Peer " + peer)
     console.log(`[CONNECTED] ${peer.user_name} (${peer.id}) : ${peer.port}`);
 });
 
-EventsOn("peer-disconnected", async (peer) => {
+EventsOn("peer-disconnected", (peer) => {
     console.log(`[DISCONNECTED] ${peer.user_name} (${peer.id})`);
 
-    // Cancel all transfers belonging to this peer
-    for (const [transferId, transfer] of ongoingTransfers) {
-        if (transfer.peerId === peer.id) {
-            cancelTransfer(transferId, "peer-disconnected");
-        }
-    }
-
+    // Running transfers report their own failures.
     peersMap.delete(peer.id);
-    clearReceiverSelection();
-
-    await sleep(1000);
-    await fetchPeers();
+    if (receiverSelect.value === peer.id) clearReceiverSelection();
+    updatePeerListUI();
 });
 
 // Local Map to store peers
@@ -49,6 +44,8 @@ export async function fetchPeers() {
         peersMap.clear();
         (peers || []).forEach(peer => peersMap.set(peer.id, peer));
         updatePeerListUI();
+        const selected = peersMap.get(receiverSelect.value);
+        if (selected) renderSelectedPeer(selected);
     } catch (err) {
         console.error("Failed to fetch peers:", err);
         document.getElementById("discovery-title").textContent = "Couldn't load devices";
@@ -58,6 +55,16 @@ export async function fetchPeers() {
         refreshBtn.classList.remove("is-refreshing");
         peerListEl.setAttribute("aria-busy", "false");
     }
+}
+
+EventsOn("trust-changed", fetchPeers);
+
+/** What the user should know about a device, in a few words. */
+function peerStatus(peer) {
+    if (peer.compatible === false) return "Needs a PeerDrop update";
+    if (peer.trusted) return "Trusted";
+    if (peer.lookalike) return "Same name, not trusted";
+    return "Not verified";
 }
 
 // Update the DOM
@@ -83,7 +90,7 @@ export function updatePeerListUI() {
             </span>
             <span class="peer-info">
                 <span class="peer-name">${escapeHtml(peer.user_name || 'Peer')}</span>
-                <span class="peer-meta">Available</span>
+                <span class="peer-meta${peer.trusted ? " is-trusted" : peer.lookalike ? " is-warning" : ""}">${peerStatus(peer)}</span>
             </span>
             <svg class="peer-check pd-icon" aria-hidden="true"><use href="/icons/ui.svg#check_circle"></use></svg>
             </button>
@@ -112,7 +119,11 @@ function renderSelectedPeer(peer) {
     receiverSelect.value = peer.id;
 
     document.getElementById("selected-peer-name").textContent = peer.user_name || "Peer";
-    document.getElementById("selected-peer-status").textContent = "Available";
+    const status = document.getElementById("selected-peer-status");
+    status.textContent = peerStatus(peer);
+    status.classList.toggle("is-trusted", !!peer.trusted);
+    status.classList.toggle("is-warning", !!peer.lookalike);
+    pairBtn.hidden = peer.trusted || peer.compatible === false;
 
     const avatar = document.getElementById("selected-peer-avatar");
     avatar.textContent = initialsOf(peer.user_name || "Peer");
@@ -124,10 +135,12 @@ function renderSelectedPeer(peer) {
     updateSendSummary();
 }
 
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms))
-}
-
-// The module runs after the markup is parsed, including during a hot reload.
 refreshBtn.addEventListener("click", fetchPeers);
+pairBtn.addEventListener("click", async () => {
+    pairBtn.disabled = true;
+    await startPairing(receiverSelect.value);
+    pairBtn.disabled = false;
+});
+
+updatePeerListUI();
 fetchPeers();

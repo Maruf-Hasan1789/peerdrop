@@ -33,10 +33,20 @@ go.work.sum
 
 # PeerDrop binary
 /peerdrop
+/peerdropApp
+
+# macOS folder metadata
+.DS_Store
 frontend/node_modules
 frontend/dist/
-/build
+/build/*
+# The icon and app metadata that Wails builds with
+!/build/appicon.png
+!/build/darwin/
 # Ignore Wails frontend Go bindings
 frontend/wailsjs/go/
 frontend/wailsjs/runtime
 frontend/package.json.md5
+
+# Snap packages
+*.snap

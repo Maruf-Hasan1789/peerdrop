@@ -7,30 +7,41 @@ option go_package = "github.com/Maruf-Hasan1789/peerdrop/internal/transport/pb";
 enum Protocol {
   VERSION_UNSPECIFIED = 0;
   VERSION_V1 = 1;
+  VERSION_V2 = 2;
+  VERSION_V3 = 3;
 }
 
 enum MessageType {
+  reserved 4; // ACK, never used
+
   MESSAGE_TYPE_UNSPECIFIED = 0;
   MESSAGE_TYPE_HELLO = 1;
   MESSAGE_TYPE_HANDSHAKE = 2;
   MESSAGE_TYPE_CHUNK = 3;
-  MESSAGE_TYPE_ACK = 4;
   MESSAGE_TYPE_CONTROL = 5;
   MESSAGE_TYPE_DONE = 6;
+  MESSAGE_TYPE_RESULT = 7;
+  MESSAGE_TYPE_PAIRING = 8;
 }
 
 enum ControlAction {
+  reserved 2 to 4; // pause, resume and error, never used
+
   CONTROL_ACTION_UNSPECIFIED = 0;
   CONTROL_ACTION_HANDSHAKE_ACK = 1;
-  CONTROL_ACTION_PAUSE = 2;
-  CONTROL_ACTION_RESUME = 3;
-  CONTROL_ACTION_ERROR = 4;
 }
 
 enum RootEntryType {
   ROOT_ENTRY_TYPE_UNSPECIFIED = 0;
   ROOT_ENTRY_TYPE_FILE = 1;
   ROOT_ENTRY_TYPE_DIRECTORY = 2;
+}
+
+enum PairingAnswer {
+  PAIRING_ANSWER_UNSPECIFIED = 0;
+  PAIRING_ANSWER_CONFIRMED = 1; // the user says that the codes match
+  PAIRING_ANSWER_REJECTED = 2;
+  PAIRING_ANSWER_BUSY = 3; // already pairing with someone
 }
 
 enum PermissionMode {
@@ -50,18 +61,28 @@ message Message {
     Hello hello = 5;
     Handshake handshake = 6;
     Chunk chunk = 7;
-    Ack ack = 8;
-    Resume resume = 9;
     Control control = 10;
+    FileDone done = 11;
+    RootResult result = 12;
+    Pairing pairing = 13;
   }
 }
 
 message Hello {
-  string id = 1;
+  reserved 1; // the ID, which now comes from the key of the device
+
   string name = 2;
   int32 port = 3;
   string version = 4;
   string user_name = 5;
+}
+
+// Pairing is the only message on a connection opened for pairing. Each one
+// has exactly one of these fields.
+message Pairing {
+  bytes commitment = 1;
+  bytes nonce = 2;
+  PairingAnswer answer = 3;
 }
 
 message Handshake {
@@ -76,45 +97,78 @@ message RootEntry {
   RootEntryType type = 3;
   repeated FileMeta files = 4;
   int64 size = 5;
+  repeated string empty_folders = 6; // paths of folders with nothing in them
 }
 
 message FileMeta {
+  reserved 4; // checksum, never used
+
   string id = 1;
   string path = 2;
   int64 size = 3;
-  string checksum = 4;
+  int64 modified = 5; // milliseconds since 1970
 }
 
+// Part of a file, with the bytes as payload. The chunks of a file are sent in
+// order and without gaps.
 message Chunk {
+  reserved 3, 4, 6, 7; // v1: index, total, size, checksum
+
   string root_id = 1;
   string file_id = 2;
-  int32 index = 3;
-  int32 total = 4;
   int64 offset = 5;
-  int64 size = 6;
-  string checksum = 7;
 }
 
-message Ack {
-  string file_id = 1;
-  int32 index = 2;
-  bool ok = 3;
-  string error = 4;
+// Sent after the last chunk of a file. A folder without files is finished by
+// one FileDone without a file_id.
+message FileDone {
+  string root_id = 1;
+  string file_id = 2;
+  bytes sha256 = 3; // of the whole file
 }
 
-message Resume {
-  string file_id = 1;
-  repeated int32 missing = 2;
+enum RootStatus {
+  ROOT_STATUS_UNSPECIFIED = 0;
+  // The receiver has verified and saved everything. Only sent by receivers.
+  ROOT_STATUS_SAVED = 1;
+  // Something went wrong on the side that sends this.
+  ROOT_STATUS_FAILED = 2;
+  // The receiver's disk is full.
+  ROOT_STATUS_DISK_FULL = 3;
+  // A file did not match its hash.
+  ROOT_STATUS_DAMAGED = 4;
+  // The sender cannot read a file, or it changed while being sent.
+  ROOT_STATUS_UNREADABLE = 5;
+  // The user cancelled it.
+  ROOT_STATUS_CANCELLED = 6;
 }
+
+// The end of one root. The receiver sends it once per accepted root; the
+// sender only to report that it cannot finish. Other roots are unaffected.
+message RootResult {
+  string root_id = 1;
+  RootStatus status = 2;
+}
+
 
 message Control {
+  reserved 4; // details, never read
+
   ControlAction action = 1;
   repeated FileControl files = 2;
   PermissionMode mode = 3;
-  string details = 4;
+  // What the receiver still has of accepted files from an interrupted
+  // transfer. Files that are not listed start from the beginning.
+  repeated FileProgress resume = 5;
 }
 
 message FileControl {
   string file_id = 1;
   bool allowed = 2;
+}
+
+message FileProgress {
+  string file_id = 1;
+  int64 offset = 2; // continue here
+  bool complete = 3; // already verified: skip it, with its FileDone
 }

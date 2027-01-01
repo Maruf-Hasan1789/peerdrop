@@ -2,7 +2,9 @@ import {EventsOn} from "../../wailsjs/runtime";
 import {DisconnectPeer, PickFiles, PickFolder, SendFileToPeer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
 import {closeModal, onModalDismiss, openModal} from "../core/modal";
-import {createTransferRow, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress} from "./transfersPanel";
+import {
+    createTransferRow, createWaitingRow, dropRow, endRow, markRowDone, markRowFailed, removeRowAnimated, setRowProgress,
+} from "./transfersPanel";
 
 const connectionErrorMsg = document.getElementById('connection-error-msg');
 const ERROR_MODAL_ID = 'connection-error-modal';
@@ -25,76 +27,15 @@ const pickFolder = document.getElementById("pick-folder");
 
 const toggle = document.getElementById('browse-dropdown-toggle');
 const menu = document.getElementById('browse-dropdown-menu');
-let isSubmitting = false;
 
 
-export const ongoingTransfers = new Map();
-// transferId -> { peerId, card, paused }
-const failedTransfers = new Set();
+const ongoingTransfers = new Map();
+// item id -> card
 
-
-function createTransferCard(id, peerId, fileName, transferId) {
-    const card = createTransferRow(fileName, "send");
-    card.dataset.transferId = transferId;
-    card.dataset.peerId = peerId;
-
-    ongoingTransfers.set(id, {
-        peerId,
-        transferId,
-        card,
-        paused: false,
-        state: "active"
-    });
-    updateTransferCount();
-}
-
-
-function findTransferKey(key) {
-    if (ongoingTransfers.has(key)) return key;
-    for (const [k, t] of ongoingTransfers) {
-        if (t.transferId === key) return k;
-    }
-    return undefined;
-}
-
-const FAIL_REASONS = {
-    "peer-disconnected": "Device disconnected",
-    "backend-failed": "Connection lost",
-};
-
-export function cancelTransfer(transferId, reason = "unknown") {
-    const key = findTransferKey(transferId);
-    if (key === undefined) return;
-    const transfer = ongoingTransfers.get(key);
-
-    console.log(`[TRANSFER ENDED] ${transferId} (${reason})`);
-    ongoingTransfers.delete(key);
-
-    if (reason === "completed") {
-        transfer.state = "completed";
-        removeRowAnimated(transfer.card);
-    } else {
-        transfer.state = "failed";
-        failedTransfers.add(key);
-        markRowFailed(transfer.card, FAIL_REASONS[reason] || "Transfer interrupted");
-    }
-
-    updateTransferCount();
-}
-
-
-function updateProgress(id, progress) {
-    const transfer = ongoingTransfers.get(id);
-    if (!transfer || transfer.state !== "active") return;
-
-    setRowProgress(transfer.card, progress);
-
-    if (progress >= 100) {
-        transfer.state = "finishing";
-        setTimeout(() => {
-            cancelTransfer(id, "completed");
-        }, 2500);
-    }
+function takeTransfer(id) {
+    const card = ongoingTransfers.get(id);
+    ongoingTransfers.delete(id);
+    return card;
 }
 
 function initSendButton() {
@@ -103,14 +44,13 @@ function initSendButton() {
     btn.addEventListener("click", async (event) => {
         event.preventDefault();
         event.stopPropagation();
-        const restoreFocus = document.activeElement === btn;
         try {
             if (receiverSelect.value === "") {
                 showToast("Choose a device first", "Pick who to send to from Nearby devices.", "info");
                 return;
             }
             if (filePath.size === 0) {
-                showToast("No files selected", "Drop files here or use Browse.", "info");
+                showToast("No files selected", "Drop files here or select Choose files.", "info");
                 return;
             }
 
@@ -121,19 +61,60 @@ function initSendButton() {
                 return;
             }
 
-            isSubmitting = true;
-            updateSendSummary();
-            document.querySelector('.transfers-panel [data-filter="all"]').click();
-            await SendFileToPeer(receiverId, paths);
+            // Cleared right away, so that another click can't send them twice.
             resetFileSelection();
-            if (restoreFocus) pickFile.focus();
+            await offerFiles(receiverId, document.getElementById("selected-peer-name").textContent, paths);
         } catch (err) {
             console.error("Error while sending file:", err);
-            showConnectionError("The connection to the device was lost before the transfer started. Check that it's still on the same network.");
-        } finally {
-            isSubmitting = false;
-            updateSendSummary();
         }
+    });
+}
+
+// Offers without an answer: {peerId, rows: path -> row, withdrawn}
+const waitingOffers = new Set();
+
+/** Offers files and shows them as waiting until the other user answers. */
+async function offerFiles(peerId, peerName, paths) {
+    const isWaiting = path => [...waitingOffers].some(o => o.peerId === peerId && o.rows.has(path));
+    const fresh = paths.filter(path => !isWaiting(path));
+    if (fresh.length === 0) {
+        showToast("Already waiting", `${peerName} hasn't answered yet.`, "info");
+        return;
+    }
+
+    removeFailedRows(peerId, fresh);
+    const offer = {peerId, rows: new Map(), withdrawn: false};
+    fresh.forEach(path => offer.rows.set(path, createWaitingRow(getFileName(path), peerName)));
+    waitingOffers.add(offer);
+
+    const retry = path => () => offerFiles(peerId, peerName, [path]);
+    const fail = (label, reason) => offer.rows.forEach((row, path) => {
+        row.dataset.path = path;
+        row.dataset.peerId = peerId;
+        markRowFailed(row, reason, {label, onRetry: retry(path)});
+    });
+    try {
+        const answer = await SendFileToPeer(peerId, fresh);
+        if (answer === "declined") fail("Declined", `${peerName} didn't accept it`);
+        else if (answer === "unanswered") fail("No answer", `${peerName} didn't answer in time`);
+        else offer.rows.forEach(dropRow); // items left out of a partial answer
+    } catch (err) {
+        if (offer.withdrawn) {
+            offer.rows.forEach(dropRow);
+            return;
+        }
+        const message = String(err?.message ?? err);
+        fail("Failed", message);
+        showConnectionError(message, () => offerFiles(peerId, peerName, fresh));
+    } finally {
+        waitingOffers.delete(offer);
+    }
+}
+
+/** A failed attempt at the same thing is history once it is tried again. */
+function removeFailedRows(peerId, paths) {
+    document.querySelectorAll("#failed-list .transfer-row").forEach(row => {
+        if (paths.includes(row.dataset.path) && row.dataset.peerId === peerId) removeRowAnimated(row);
     });
 }
 
@@ -144,37 +125,35 @@ if (document.readyState === "loading") {
 }
 
 
-function updateTransferCount() {
-    refreshTransfersPanel();
-}
-
-
-EventsOn("transfer-start", (payload) => {
-    console.log(payload);
-    createTransferCard(payload.id, payload.peerId , payload.fileName, payload.transferId);
+EventsOn("transfer-start", ({id, peerId, path, fileName}) => {
+    const card = createTransferRow(id, fileName, "send");
+    for (const offer of waitingOffers) {
+        const waiting = offer.peerId === peerId && offer.rows.get(path);
+        if (!waiting) continue;
+        offer.rows.delete(path);
+        dropRow(waiting);
+    }
+    card.dataset.path = path;
+    card.dataset.peerId = peerId;
+    ongoingTransfers.set(id, card);
 });
-
 
 EventsOn("transfer-progress", (payload) => {
-    console.log(payload);
-    let progress = parseFloat(payload.progress) * 100;
-    updateProgress(payload.id, progress);
+    setRowProgress(ongoingTransfers.get(payload.id), Number(payload.sent), Number(payload.total));
 });
 
+// The other device has verified and saved it.
 EventsOn("transfer-complete", (payload) => {
-    console.log(payload);
-    updateProgress(payload.id, 100);
+    const card = takeTransfer(payload.id);
+    if (!card) return;
+    markRowDone(card);
+    setTimeout(() => removeRowAnimated(card), 2500);
 });
-
 
 EventsOn("transfer-failed", (payload) => {
-    console.log(payload);
-    cancelTransfer(payload.transferId, payload.reason ?? "backend-failed");
-    showToast(
-        "Sending failed",
-        `The receiver disconnected while sending "${payload.file}".`,
-        "error"
-    );
+    const card = takeTransfer(payload.id);
+    if (card) endRow(card, payload, () => offerFiles(payload.peerId, payload.peer, [card.dataset.path]));
+    if (!payload.cancelled) showToast(`Couldn't send "${payload.file}"`, payload.reason, "error");
 });
 
 EventsOn("wails:drop", (x, y, paths) => {
@@ -189,63 +168,27 @@ EventsOn("wails:drop", (x, y, paths) => {
 })
 
 
-/*
-document.addEventListener("drop", (event) => {
-    event.preventDefault();
-
-    const folderPaths = [];
-
-    for (const item of event.dataTransfer.items) {
-        const entry = item.webkitGetAsEntry();
-        console.log(entry)
-        if (entry && entry.isDirectory) {
-            folderPaths.push(entry.fullPath || entry.name);
-        } else if (entry && entry.isFile) {
-            // Optional: if you also want top-level files
-            // folderPaths.push(item.getAsFile().path);
-            folderPaths.push(entry.fullPath || entry.name)
-        }
-    }
-
-    if (folderPaths.length > 0) {
-        console.log("Top-level folders dropped:", folderPaths);
-        handleFileSelection(folderPaths); // send to Wails backend
-    }
-});
-
- */
-
 document.addEventListener("dragover", (event) => event.preventDefault());
 
 
-function showConnectionError(message) {
+let tryAgain = null;
+
+function showConnectionError(message, onTryAgain) {
+    tryAgain = onTryAgain;
     connectionErrorMsg.textContent = message;
-    openModal(ERROR_MODAL_ID, {focus: "#retry-send", returnFocus: sendFileButton});
+    openModal(ERROR_MODAL_ID, {focus: "#retry-send"});
 }
 
 function dismissConnectionError() {
     closeModal(ERROR_MODAL_ID);
-
-    failedTransfers.forEach(id => {
-        const transfer = ongoingTransfers.get(id);
-        if (transfer) {
-            transfer.card.remove();
-            ongoingTransfers.delete(id);
-        }
-    });
-
-    failedTransfers.clear();
-
-    updateTransferCount();
 }
 
 closeErrorBtn.addEventListener('click', dismissConnectionError);
 onModalDismiss(ERROR_MODAL_ID, dismissConnectionError);
 
-// The selection is kept when sending fails, so "Try again" just resends it.
 document.getElementById('retry-send').addEventListener('click', () => {
     dismissConnectionError();
-    sendFileButton.click();
+    tryAgain?.();
 });
 
 
@@ -266,13 +209,6 @@ export function handleFileSelection(paths) {
     paths.forEach(path => filePath.add(path));
 
     renderSelectedFiles(filePath);
-    console.log("File Path: ", filePath);
-
-    // Toggle UI: Keep drop zone visible, show file info bar
-    if (dropZone) dropZone.style.display = 'flex';
-    if (fileInfoBar) fileInfoBar.style.display = 'flex';
-
-    console.log("File Ready to send", filePath);
 }
 
 function renderSelectedFiles(filePath) {
@@ -299,7 +235,6 @@ function renderSelectedFiles(filePath) {
             e.stopPropagation();
             const index = [...filePath].indexOf(file);
             filePath.delete(file);
-            updateUploadFileButtons();
             renderSelectedFiles(filePath);
             const remaining = selectedFileList.querySelectorAll(".remove-btn");
             (remaining[Math.min(index, remaining.length - 1)] || pickFile).focus();
@@ -316,34 +251,20 @@ export function updateSendSummary() {
     const summary = document.getElementById("selected-file-summary");
     const label = document.getElementById("send-btn-label");
     if (summary) summary.textContent = `${n} ${noun} ready to send`;
-    if (label) label.textContent = isSubmitting ? "Waiting for device…" : n > 0 ? `Send ${n} ${noun}` : "Send";
-    sendFileButton.disabled = n === 0 || !receiverSelect.value || isSubmitting;
-    sendFileButton.setAttribute("aria-busy", String(isSubmitting));
+    if (label) label.textContent = n > 0 ? `Send ${n} ${noun}` : "Send";
+    sendFileButton.disabled = n === 0 || !receiverSelect.value;
+    fileInfoBar.style.display = n ? "flex" : "none";
     document.querySelector(".composer").classList.toggle("has-files", n > 0);
     const guidance = document.getElementById("send-guidance");
     guidance.hidden = !!receiverSelect.value;
     guidance.textContent = "Choose a nearby device to send these files.";
 }
 
-function updateUploadFileButtons() {
-    if (filePath.size === 0) {
-        if (dropZone) dropZone.style.display = 'flex';
-        if (fileInfoBar) fileInfoBar.style.display = 'none';
-    }
-    updateSendSummary();
-}
-
-
 function resetFileSelection() {
     const restoreFocus = fileInfoBar.contains(document.activeElement);
     filePath.clear();
     selectedFileList.innerHTML = "";
     updateSendSummary();
-    sendFileButton.disabled = true;
-
-    // Toggle UI back
-    if (dropZone) dropZone.style.display = 'flex';
-    if (fileInfoBar) fileInfoBar.style.display = 'none';
     if (restoreFocus) pickFile.focus();
     console.log("File Path: ", filePath);
 }
@@ -354,12 +275,18 @@ if (clearFileBtn) {
     });
 }
 
-clearSelection.addEventListener(("click"), clearReceiverSelection);
+clearSelection.addEventListener("click", () => {
+    // This ends the connection, which also takes back unanswered offers.
+    for (const offer of waitingOffers) {
+        if (offer.peerId === receiverSelect.value) offer.withdrawn = true;
+    }
+    clearReceiverSelection();
+});
 
 export function clearReceiverSelection() {
     const restoreFocus = document.activeElement === clearSelection;
-    if(receiverSelect.value.length > 0) {
-        DisconnectPeer(receiverSelect.value).then(() =>{
+    if (receiverSelect.value.length > 0) {
+        DisconnectPeer(receiverSelect.value).then(() => {
             console.log("Receiver Select is disconnected");
         });
     }
@@ -369,7 +296,10 @@ export function clearReceiverSelection() {
     document.getElementById("receiver-select").value = "";
 
     document.getElementById("selected-peer-name").textContent = "Choose a nearby device";
-    document.getElementById("selected-peer-status").textContent = "Select a device from the list to send files.";
+    const status = document.getElementById("selected-peer-status");
+    status.textContent = "Select a device from the list to send files.";
+    status.classList.remove("is-trusted", "is-warning");
+    document.getElementById("pair-btn").hidden = true;
     const avatar = document.getElementById("selected-peer-avatar");
     if (avatar) {
         avatar.removeAttribute("style");
@@ -452,7 +382,14 @@ dropZone.addEventListener("dragleave", e => {
 });
 document.addEventListener("drop", () => dropZone.classList.remove("drag-over"));
 
+EventsOn("peer-incompatible", ({message}) => {
+    showToast("A device couldn't send you files", message, "error");
+});
+
+EventsOn("transfer-unanswered", () => {
+    showToast("No answer", "Nobody accepted the files on the other device. Try sending them again.", "error");
+});
+
 EventsOn("transfer-permission-denied", () => {
-    console.log("Here transfer permission in frontend")
     showToast("Transfer declined", "The receiving device didn't accept the files.", "error");
 });

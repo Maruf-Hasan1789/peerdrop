@@ -13,7 +13,7 @@ PeerDrop is a peer-to-peer file transfer application built with **Wails** (Go ba
 | Frontend | Wails — Vanilla JS / HTML |
 | Backend | Go |
 | Discovery | mDNS via ZeroConf (Go) |
-| Transport | TCP (raw sockets) |
+| Transport | TLS 1.3 over TCP, with a permanent key per device |
 | Metadata | Protobuf (header encoding) |
 | File Data | Raw bytes (chunk payload) |
 

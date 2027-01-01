@@ -1,17 +1,42 @@
 import { EventsOn, WindowShow, WindowUnminimise } from "../../wailsjs/runtime";
 import { escapeHtml, fileTypeOf, formatBytes, initialsOf, showToast } from "../utils/utils";
 import { closeModal, openModal } from "../core/modal";
-import { createTransferRow, markRowFailed, refreshTransfersPanel, removeRowAnimated, setRowProgress } from "./transfersPanel";
+import { createTransferRow, endRow, markRowSaved, refreshTransfersPanel, setRowProgress } from "./transfersPanel";
 import { ReceiveFilePermission } from "../../wailsjs/go/app/App";
 const receivingTransfers = new Map();
 
 
 
 
+// Unanswered requests, oldest first. The first one is on screen.
+const requests = [];
+
 EventsOn("permission-request", (senderInfo) => {
-    console.log(senderInfo);
-    showPermissionPopup(senderInfo)
+    requests.push(senderInfo);
+    if (requests.length === 1) showPermissionPopup(senderInfo);
 });
+
+EventsOn("permission-expired", ({transfer_id, user_name, reason}) => {
+    if (!finishRequest(transfer_id)) return;
+    const who = user_name || "a device";
+    if (reason === "disconnected") {
+        showToast("Request cancelled", `The connection to ${who} was lost.`, "info");
+    } else {
+        showToast("Request expired", `The files from ${who} were declined because nobody answered.`, "info");
+    }
+});
+
+/** Takes a request off the queue and shows the next one, if any. */
+function finishRequest(transferId) {
+    const index = requests.findIndex(r => r.transfer_id === transferId);
+    if (index === -1) return false;
+    requests.splice(index, 1);
+    if (index === 0) {
+        closeModal("permission-modal");
+        if (requests.length > 0) showPermissionPopup(requests[0]);
+    }
+    return true;
+}
 
 const PermissionMode = {
     Unspecified: 0,
@@ -29,7 +54,10 @@ function showPermissionPopup(sender) {
     const acceptBtn = document.getElementById("allow-btn");
     const acceptLabel = document.getElementById("allow-btn-label");
     const declineBtn = document.getElementById("deny-btn");
+    const spaceLine = document.getElementById("permission-space");
+    const spaceText = document.getElementById("permission-space-text");
     const files = sender.files || [];
+    declineBtn.disabled = false;
     const senderName = sender.user_name || "A device";
     const totalBytes = files.reduce((sum, f) => sum + Number(f.file_size || 0), 0);
     const plural = (n) => `${n} file${n === 1 ? "" : "s"}`;
@@ -41,6 +69,15 @@ function showPermissionPopup(sender) {
         `${senderName} wants to send you ${plural(files.length)}`;
     document.getElementById("permission-message").textContent =
         `${formatBytes(totalBytes)} · Choose which files to receive.`;
+
+    const trust = document.getElementById("permission-trust");
+    const [icon, text, tone] = sender.trusted
+        ? ["verified_user", "Trusted device", "is-trusted"]
+        : sender.lookalike
+            ? ["warning", "Same name as a device you trust, but a different device.", "is-warning"]
+            : ["info", "Not verified. Anyone on your network can use this name.", ""];
+    trust.className = `trust-line ${tone}`;
+    trust.innerHTML = `<svg class="pd-icon" aria-hidden="true"><use href="/icons/ui.svg#${icon}"></use></svg><span>${text}</span>`;
 
     // One checkbox per file, all ticked by default
     fileList.innerHTML = "";
@@ -56,7 +93,7 @@ function showPermissionPopup(sender) {
                 </span>
                 <span class="pm-file-text">
                     <span class="pm-file-name" title="${escapeHtml(file.file_name)}">${escapeHtml(file.file_name)}</span>
-                    <span class="pm-file-size">${formatBytes(file.file_size)}</span>
+                    <span class="pm-file-size">${formatBytes(file.file_size)}${file.received > 0 ? ` · ${formatBytes(file.received)} already here` : ""}</span>
                 </span>
             </label>`;
         fileList.appendChild(li);
@@ -67,9 +104,19 @@ function showPermissionPopup(sender) {
     function refresh() {
         const all = checks();
         const picked = all.filter(c => c.checked);
-        const pickedBytes = files
-            .filter(f => picked.some(c => c.dataset.fileId === String(f.id)))
-            .reduce((sum, f) => sum + Number(f.file_size || 0), 0);
+        const pickedFiles = files.filter(f => picked.some(c => c.dataset.fileId === String(f.id)));
+        const pickedBytes = pickedFiles.reduce((sum, f) => sum + Number(f.file_size || 0), 0);
+        const received = pickedFiles.reduce((sum, f) => sum + Number(f.received || 0), 0);
+
+        // Only a warning: the system may be able to make room, e.g. by
+        // emptying caches. If not, the transfer fails and cleans up.
+        const free = Number(sender.free_space ?? -1);
+        const need = pickedBytes - received;
+        spaceLine.hidden = free < 0 || need <= free;
+        if (!spaceLine.hidden) {
+            const missing = `Not enough disk space: this needs ${formatBytes(need)}, and ${formatBytes(free)} is free.`;
+            spaceText.textContent = all.length > 1 ? `${missing} Untick some items or make room.` : `${missing} Make room first.`;
+        }
         selectAll.checked = picked.length === all.length && all.length > 0;
         selectAll.indeterminate = picked.length > 0 && picked.length < all.length;
         summary.textContent = `${picked.length} of ${all.length} selected · ${formatBytes(pickedBytes)}`;
@@ -98,13 +145,11 @@ function showPermissionPopup(sender) {
         acceptBtn.disabled = true;
         declineBtn.disabled = true;
         ReceiveFilePermission(sender.id, sender.transfer_id, state)
-            .then(() => closeModal(modal))
             .catch(err => {
                 console.error("Failed to send permission:", err);
                 showToast("Couldn't answer the request", "The sender may have disconnected.", "error");
-                closeModal(modal);
             })
-            .finally(() => { declineBtn.disabled = false; refresh(); });
+            .finally(() => finishRequest(sender.transfer_id));
     }
 
     // .onclick overwrites handlers left by a previous request
@@ -116,12 +161,15 @@ function showPermissionPopup(sender) {
     };
     declineBtn.onclick = () => finalizeAndSend(PermissionMode.None);
 
-    // Bring the window forward so the request isn't missed
-    try {
-        WindowUnminimise();
-        WindowShow();
-    } catch (e) {
-        console.warn("Could not focus window", e);
+    // Without a system notification, bring the window forward so the request
+    // isn't missed
+    if (!sender.notified) {
+        try {
+            WindowUnminimise();
+            WindowShow();
+        } catch (e) {
+            console.warn("Could not focus window", e);
+        }
     }
     openModal(modal, {focus: "#allow-btn"});
 }
@@ -133,48 +181,19 @@ EventsOn("receiving-started", (payload) => {
 });
 
 EventsOn("receiving-progress", (payload) => {
-    const key = payload.id;
-
-    const received = Number(payload.totalReceived);
-    const total = Number(payload.totalBytes);
-
-    console.log("Received " + received + " Total " + total)
-
-    const progress = total > 0 ? (received / total) * 100 : 0;
-
-    updateReceiveProgress(key, progress, `${formatBytes(received)} of ${formatBytes(total)}`);
+    setRowProgress(receivingTransfers.get(payload.id)?.el, Number(payload.totalReceived), Number(payload.totalBytes));
 });
 
+// It is verified and has its real name.
 EventsOn("file-received", (payload) => {
-    // payload: { id, file }
-    const key = payload.id;
-
-    if (receivingTransfers.has(key)) {
-        updateReceiveProgress(key, 100);
-
-        // Keep the "Done" state visible briefly, then remove
-        setTimeout(() => {
-            removeReceiveCard(key);
-        }, 2500);
-    }
+    const transfer = takeReceiving(payload.id);
+    if (transfer) markRowSaved(transfer.el, payload);
 });
 
 EventsOn("receiving-failed", (payload) => {
-    // payload: { peerId, fileId, fileName }
-    console.log("Receiving Failed", payload);
-
-    const key = payload.Id ?? payload.id;
-    const transfer = receivingTransfers.get(key);
-    if (transfer) {
-        receivingTransfers.delete(key);
-        markRowFailed(transfer.el, "Sender disconnected");
-    }
-
-    showToast(
-        "Receiving failed",
-        `The sender disconnected while sending "${payload.file}".`,
-        "error"
-    );
+    const transfer = takeReceiving(payload.id);
+    if (transfer) endRow(transfer.el, payload);
+    if (!payload.cancelled) showToast(`Couldn't receive "${payload.file}"`, payload.reason, "error");
 });
 
 // --- UI creators & helpers ---
@@ -182,32 +201,18 @@ EventsOn("receiving-failed", (payload) => {
 function createReceiveCard(key, fileName) {
     if (receivingTransfers.has(key)) return;
 
-    const card = createTransferRow(fileName, "receive");
+    const card = createTransferRow(key, fileName, "receive");
     card.dataset.key = key;
 
-    receivingTransfers.set(key, {
-        el: card,
-        lastProgress: 0
-    });
+    receivingTransfers.set(key, {el: card});
 
     updateReceiveCount();
 }
 
-function updateReceiveProgress(key, progress, detail) {
+function takeReceiving(key) {
     const transfer = receivingTransfers.get(key);
-    if (!transfer) return;
-
-    transfer.lastProgress = progress;
-    setRowProgress(transfer.el, progress, detail);
-}
-
-function removeReceiveCard(key) {
-    const transfer = receivingTransfers.get(key);
-    if (!transfer) return;
-
     receivingTransfers.delete(key);
-    removeRowAnimated(transfer.el);
-    updateReceiveCount();
+    return transfer;
 }
 
 function updateReceiveCount() {
