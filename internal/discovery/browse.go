@@ -61,16 +61,27 @@ func (d *Discovery) Run(ctx context.Context) {
 			}
 		}
 
+		d.takeHeardSelf()
 		started := time.Now()
 		if err := d.scan(ctx, ifaces); err != nil {
 			slog.Error("cannot browse for devices", "err", err)
 			sleep(ctx, retryAfter)
 		}
 		d.expire(started.Add(scanTime - silentFor))
+
+		// A working announcement also reaches this device. On macOS, one that
+		// started before the user allowed local network access stays blocked
+		// for good, so that others never see this device.
+		if !d.takeHeardSelf() && announced != "" && time.Since(started) >= scanTime {
+			slog.Debug("own announcement not heard, announcing again")
+			stop()
+			stop, announced = func() {}, ""
+		}
 	}
 }
 
-func announce(self Peer, ifaces []net.Interface) (*zeroconf.Server, error) {
+// announce is replaced in tests.
+var announce = func(self Peer, ifaces []net.Interface) (*zeroconf.Server, error) {
 	text := []string{"id=" + self.ID, "version=" + self.Version, "user_name=" + self.UserName}
 	return zeroconf.Register(self.Name, serviceType, serviceDomain, self.Port, text, ifaces)
 }

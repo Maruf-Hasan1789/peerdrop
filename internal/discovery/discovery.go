@@ -44,6 +44,7 @@ type Discovery struct {
 	renamed   chan struct{} // signals Run to announce the new name
 
 	warnedCopy bool // about another device with this ID
+	heardSelf  bool // our own announcement arrived
 }
 
 type knownPeer struct {
@@ -101,6 +102,16 @@ func (d *Discovery) GetPeers() []Peer {
 	return list
 }
 
+// takeHeardSelf reports whether our own announcement arrived since the last
+// call.
+func (d *Discovery) takeHeardSelf() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	heard := d.heardSelf
+	d.heardSelf = false
+	return heard
+}
+
 func (d *Discovery) GetPeerById(peerId string) (Peer, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -121,6 +132,9 @@ func (d *Discovery) AddObserver(observer PeerObserver) {
 func (d *Discovery) seen(p Peer, now time.Time) {
 	d.mu.Lock()
 	if p.ID == d.self.ID {
+		if p.Port == d.self.Port {
+			d.heardSelf = true
+		}
 		other := p.Name != d.self.Name && !d.warnedCopy
 		d.warnedCopy = d.warnedCopy || other
 		d.mu.Unlock()

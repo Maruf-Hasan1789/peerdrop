@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -157,6 +158,56 @@ func TestOnRealNetwork(t *testing.T) {
 	}
 	stopA()
 	waitFor("cleaned up", 3*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+}
+
+func TestHearingItself(t *testing.T) {
+	self := Peer{ID: "me", Name: "here", Port: 5}
+	d := New(self)
+	d.seen(Peer{ID: "other", Port: 5}, time.Now())
+	d.seen(Peer{ID: "me", Name: "a copy", Port: 6}, time.Now())
+	if d.takeHeardSelf() {
+		t.Error("mistook another device for this one")
+	}
+	d.seen(self, time.Now())
+	if !d.takeHeardSelf() || d.takeHeardSelf() {
+		t.Error("its own announcement must count once")
+	}
+}
+
+// TestBlockedAnnouncementOnRealNetwork covers the first start on macOS: what
+// is announced before the user allows local network access never gets out.
+func TestBlockedAnnouncementOnRealNetwork(t *testing.T) {
+	if os.Getenv("PEERDROP_NET_TEST") == "" {
+		t.Skip("set PEERDROP_NET_TEST=1 to run")
+	}
+	real := announce
+	t.Cleanup(func() { announce = real })
+	var mu sync.Mutex
+	calls := map[string]int{}
+	announce = func(self Peer, ifaces []net.Interface) (*zeroconf.Server, error) {
+		server, err := real(self, ifaces)
+		mu.Lock()
+		defer mu.Unlock()
+		calls[self.Name]++
+		if self.Name == "peerdrop-test-blocked" && calls[self.Name] == 1 && err == nil {
+			server.Shutdown()
+		}
+		return server, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*scanTime+5*time.Second)
+	defer cancel()
+	blocked := New(Peer{ID: strings.Repeat("a", 32), Name: "peerdrop-test-blocked", Port: 1003, Version: "1"})
+	working := New(Peer{ID: strings.Repeat("b", 32), Name: "peerdrop-test-working", Port: 1004, Version: "1"})
+	var done sync.WaitGroup
+	done.Go(func() { blocked.Run(ctx) })
+	done.Go(func() { working.Run(ctx) })
+	done.Wait()
+	if _, ok := working.GetPeerById(blocked.Self().ID); !ok {
+		t.Error("the blocked device was never found")
+	}
+	if calls["peerdrop-test-blocked"] != 2 || calls["peerdrop-test-working"] != 1 {
+		t.Errorf("announced %v times, want blocked: 2 and working: 1", calls)
+	}
 }
 
 func TestAnnouncedID(t *testing.T) {
