@@ -14,6 +14,9 @@ import (
 )
 
 func open(path string) error {
+	if usePortal() {
+		return callPortal("OpenFile", path)
+	}
 	cmd := exec.Command("xdg-open", path)
 	if err := cmd.Start(); err != nil {
 		return err
@@ -23,6 +26,9 @@ func open(path string) error {
 }
 
 func show(path string) error {
+	if usePortal() {
+		return callPortal("OpenDirectory", path) // the folder that contains it
+	}
 	err := showItems(path)
 	if err == nil {
 		return nil

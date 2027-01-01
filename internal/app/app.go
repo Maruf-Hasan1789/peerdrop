@@ -339,7 +339,8 @@ func (a *App) PickFiles() ([]string, error) {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		// No filter: on macOS "*.*" matches nothing, and on Linux it hides
 		// files without an extension.
-		Title: "Select files to send",
+		Title:            "Select files to send",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {
@@ -355,7 +356,8 @@ func (a *App) PickFiles() ([]string, error) {
 
 func (a *App) PickFolder() ([]string, error) {
 	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select a folders to send",
+		Title:            "Select a folders to send",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {
@@ -455,7 +457,8 @@ func (a *App) AnswerReceiveNotice(askBeforeReceiving bool) error {
 
 func (a *App) PickDownloadFolder() (string, error) {
 	dialog, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select a folder to set as download directory",
+		Title:            "Select a folder to set as download directory",
+		DefaultDirectory: dialogDir(),
 	})
 
 	if err != nil {

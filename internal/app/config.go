@@ -35,7 +35,7 @@ func LoadOrCreateSettings() (*Settings, error) {
 	if _, err = os.Stat(*settingsFile); os.IsNotExist(err) {
 		settings = &Settings{
 			UserName:     getHostUserName(),
-			DownloadPath: filepath.Join(os.Getenv("HOME"), "Downloads"),
+			DownloadPath: filepath.Join(homeDir(), "Downloads"),
 			// Ask before receiving by default: otherwise anyone on the network
 			// can write files to this disk without the user knowing.
 			IsPermissionRequiredToSendFiles: true,
