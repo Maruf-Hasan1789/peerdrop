@@ -128,9 +128,10 @@ Go to the main repository and open a **Pull Request** describing your changes.
 
 ## Making a release
 
-1. Set `productVersion` in `wails.json`. The About page, the macOS app and the Windows app take it from there. Set it in `package_ubuntu.sh` too.
+1. Set `productVersion` in `wails.json`. The About page, the macOS app and the Windows app take it from there. The packaging scripts read it too.
 2. On a Mac, run `./package_mac.sh beta.1` (leave the label out for a final version). It writes one disk image for Intel and Apple Silicon to `build/release`.
-3. Tag the commit, for example `v0.1.0-beta.1`, and publish a release on GitHub with the packages.
+3. On Ubuntu, run `./package_ubuntu.sh beta.1` with the same label. It writes a `.deb` to `build/release`.
+4. Tag the commit, for example `v0.1.0-beta.1`, and publish a release on GitHub with the packages.
 
 `package_mac.sh` signs the app and has Apple notarize it, so that macOS opens it without a warning. It needs:
 
@@ -139,4 +140,12 @@ Go to the main repository and open a **Pull Request** describing your changes.
 
 To try the packaging without them, run `UNSIGNED=1 ./package_mac.sh test`. Don't publish that image: users would have to allow the app in System Settings.
 
-When testing notifications, run the app from a normal folder such as Applications. macOS refuses them without asking for an app in a temporary folder. It also counts quitting before the question is answered as a "no", which can be changed in System Settings → Notifications.
+`package_ubuntu.sh` needs Go, Node.js, the Wails version from `go.mod` and these libraries:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+The package works on the Ubuntu version it was built on and newer ones, so build it on the oldest one to support (22.04 at least). It is only for the processor type it was built on.
+
+When testing notifications on a Mac, run the app from a normal folder such as Applications. macOS refuses them without asking for an app in a temporary folder. It also counts quitting before the question is answered as a "no", which can be changed in System Settings → Notifications.

@@ -49,7 +49,7 @@ Designed for **everyone** who needs fast, easy LAN file transfers.
 * 💾 A warning before accepting more than fits on the disk
 * 🔔 System notifications for requests and finished transfers
 * 📴 Works without internet
-* 🖥 Cross-platform support (Windows, Linux)
+* 🖥 Cross-platform support (macOS, Windows, Linux)
 * 🧩 Minimal and intuitive UI
 
 > **Note:** Anyone on the network can pick any display name. To be sure who you are sending to, **pair** the devices: select one, choose **Pair**, and compare the 6-digit code on both screens.
@@ -89,13 +89,19 @@ Download the latest pre-built releases here:
 
 1. Download the `.deb` from the [Releases page](https://github.com/Maruf-Hasan1789/peerdrop/releases)
 
-2. Install using:
+2. Install it from the folder you downloaded it to:
 
 ```bash
-sudo apt install ./peerdropapp_*.deb
+sudo apt install ./PeerDrop-*-linux-*.deb
 ```
 
-3. Install any required dependencies if prompted.
+3. Open **PeerDrop** from your applications.
+
+Needs Ubuntu 22.04 or later. If a firewall is on, allow connections from your local network, or other devices can't find you or send you files. With `ufw`, and a network such as 192.168.1.x:
+
+```bash
+sudo ufw allow from 192.168.1.0/24
+```
 
 ---
 
