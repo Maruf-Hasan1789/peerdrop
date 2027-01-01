@@ -132,25 +132,49 @@ If you missed the question about notifications, turn them on in **System Setting
 
 ## 🏗 Build from Source (Optional)
 
+Each [release](https://github.com/Maruf-Hasan1789/peerdrop/releases) also has its source code as a download.
+
 ### Prerequisites
 
-* Go 1.26+
-* Node.js 18+
-* Wails v2
+* Go 1.26 or later
+* Node.js 18 or later
+* Wails v2.17.7, and its folder in your `PATH`:
 
-### Build
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.7
+export PATH="$PATH:$(go env GOPATH)/bin"
+```
+
+On macOS, you also need Apple's command line tools: `xcode-select --install`.
+
+On Ubuntu 22.04 or later, you also need these libraries:
+
+```bash
+sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+```
+
+### Get the code
 
 ```bash
 git clone https://github.com/Maruf-Hasan1789/peerdrop.git
 cd peerdrop
+```
+
+### Build
+
+On macOS and Windows:
+
+```bash
 wails build
 ```
 
-Binary will be generated in:
+On Ubuntu:
 
+```bash
+wails build -tags webkit2_41
 ```
-build/bin
-```
+
+The app is then in `build/bin`. To make a `.deb` on Ubuntu instead, run `./package_ubuntu.sh`.
 
 ---
 
@@ -181,7 +205,7 @@ cd ..
 wails dev
 ```
 
-This will start the backend and frontend in development mode with hot reload.
+This will start the backend and frontend in development mode with hot reload. On Ubuntu, use `wails dev -tags webkit2_41`.
 
 ---
 

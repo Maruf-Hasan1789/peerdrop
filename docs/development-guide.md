@@ -33,6 +33,8 @@ cd ..
 wails dev
 ```
 
+On Ubuntu, use `wails dev -tags webkit2_41`.
+
 This will start the backend and frontend in development mode with hot reload.
 
 Set `PEERDROP_LOG=debug` for more detailed logs:
