@@ -61,6 +61,17 @@ go test ./internal/session -run '^$' -fuzz FuzzSanitizeNames -fuzztime 1m
 go test ./internal/session -run '^$' -fuzz FuzzMessages -fuzztime 1m
 ```
 
+### Benchmarks
+
+```bash
+go test ./internal/session -run '^$' -bench Transfer -benchtime 3x -count 3
+```
+
+This sends a large file and a folder of small files from disk to disk on this
+computer, with encryption. It shows how fast PeerDrop itself can go, without the
+network. Run it before and after a change that could affect speed, on the same
+computer and with other programs closed. It needs about 1 GB of free space.
+
 ---
 
 
