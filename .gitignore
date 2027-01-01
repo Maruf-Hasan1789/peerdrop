@@ -47,3 +47,6 @@ frontend/dist/
 frontend/wailsjs/go/
 frontend/wailsjs/runtime
 frontend/package.json.md5
+
+# Snap packages
+*.snap
