@@ -131,7 +131,7 @@ func TestTrustedDevicesCanSendWithoutAsking(t *testing.T) {
 	}
 
 	// Trusting alone is not a permission.
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	if !req.Trusted || req.Lookalike {
 		t.Errorf("request %+v", req)
@@ -143,7 +143,7 @@ func TestTrustedDevicesCanSendWithoutAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiverUI.reset()
-	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
+	if _, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	receiverUI.wait(t, "file-received")
@@ -153,7 +153,7 @@ func TestTrustedDevicesCanSendWithoutAsking(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiverUI.reset()
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	if req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo); req.Trusted {
 		t.Error("still trusted")
 	}

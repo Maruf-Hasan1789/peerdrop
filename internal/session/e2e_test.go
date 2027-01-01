@@ -48,7 +48,7 @@ func send(t *testing.T, from *testPeer, transferId, dir string, names ...string)
 	for i, n := range names {
 		paths[i] = filepath.Join(dir, n)
 	}
-	if err := from.SendToPeer(transferId, paths); err != nil {
+	if err := from.SendToPeer(transferId, paths); err != nil && !errors.Is(err, ErrDeclined) {
 		t.Errorf("SendToPeer(%s): %v", transferId, err)
 	}
 }
@@ -111,7 +111,9 @@ func TestDeclinedTransferSendsNothingAndSessionStaysUsable(t *testing.T) {
 	receiver.accept = func(name string) bool { return name == "b.txt" }
 	start(sender, receiver)
 
-	send(t, sender, "t1", src, "a.txt")
+	if err := sender.SendToPeer("t1", []string{filepath.Join(src, "a.txt")}); !errors.Is(err, ErrDeclined) {
+		t.Errorf("got %v, want ErrDeclined", err)
+	}
 	sender.waitFor("declined t1")
 	send(t, sender, "t2", src, "b.txt")
 	receiver.waitFor("received b.txt")

@@ -2,7 +2,9 @@ import {EventsOn} from "../../wailsjs/runtime";
 import {DisconnectPeer, PickFiles, PickFolder, SendFileToPeer} from "../../wailsjs/go/app/App";
 import {escapeHtml, fileTypeOf, showToast} from "../utils/utils";
 import {closeModal, onModalDismiss, openModal} from "../core/modal";
-import {createTransferRow, endRow, markRowDone, removeRowAnimated, setRowProgress} from "./transfersPanel";
+import {
+    createTransferRow, createWaitingRow, dropRow, endRow, markRowDone, markRowFailed, removeRowAnimated, setRowProgress,
+} from "./transfersPanel";
 
 const connectionErrorMsg = document.getElementById('connection-error-msg');
 const ERROR_MODAL_ID = 'connection-error-modal';
@@ -59,12 +61,60 @@ function initSendButton() {
                 return;
             }
 
-            await SendFileToPeer(receiverId, paths);
+            // Cleared right away, so that another click can't send them twice.
             resetFileSelection();
+            await offerFiles(receiverId, document.getElementById("selected-peer-name").textContent, paths);
         } catch (err) {
             console.error("Error while sending file:", err);
-            showConnectionError(String(err?.message ?? err));
         }
+    });
+}
+
+// Offers without an answer: {peerId, rows: path -> row, withdrawn}
+const waitingOffers = new Set();
+
+/** Offers files and shows them as waiting until the other user answers. */
+async function offerFiles(peerId, peerName, paths) {
+    const isWaiting = path => [...waitingOffers].some(o => o.peerId === peerId && o.rows.has(path));
+    const fresh = paths.filter(path => !isWaiting(path));
+    if (fresh.length === 0) {
+        showToast("Already waiting", `${peerName} hasn't answered yet.`, "info");
+        return;
+    }
+
+    removeFailedRows(peerId, fresh);
+    const offer = {peerId, rows: new Map(), withdrawn: false};
+    fresh.forEach(path => offer.rows.set(path, createWaitingRow(getFileName(path), peerName)));
+    waitingOffers.add(offer);
+
+    const retry = path => () => offerFiles(peerId, peerName, [path]);
+    const fail = (label, reason) => offer.rows.forEach((row, path) => {
+        row.dataset.path = path;
+        row.dataset.peerId = peerId;
+        markRowFailed(row, reason, {label, onRetry: retry(path)});
+    });
+    try {
+        const answer = await SendFileToPeer(peerId, fresh);
+        if (answer === "declined") fail("Declined", `${peerName} didn't accept it`);
+        else if (answer === "unanswered") fail("No answer", `${peerName} didn't answer in time`);
+        else offer.rows.forEach(dropRow); // items left out of a partial answer
+    } catch (err) {
+        if (offer.withdrawn) {
+            offer.rows.forEach(dropRow);
+            return;
+        }
+        const message = String(err?.message ?? err);
+        fail("Failed", message);
+        showConnectionError(message, () => offerFiles(peerId, peerName, fresh));
+    } finally {
+        waitingOffers.delete(offer);
+    }
+}
+
+/** A failed attempt at the same thing is history once it is tried again. */
+function removeFailedRows(peerId, paths) {
+    document.querySelectorAll("#failed-list .transfer-row").forEach(row => {
+        if (paths.includes(row.dataset.path) && row.dataset.peerId === peerId) removeRowAnimated(row);
     });
 }
 
@@ -76,11 +126,13 @@ if (document.readyState === "loading") {
 
 
 EventsOn("transfer-start", ({id, peerId, path, fileName}) => {
-    // A failed attempt at the same thing is history now.
-    document.querySelectorAll("#failed-list .transfer-row").forEach(row => {
-        if (path && row.dataset.path === path && row.dataset.peerId === peerId) removeRowAnimated(row);
-    });
     const card = createTransferRow(id, fileName, "send");
+    for (const offer of waitingOffers) {
+        const waiting = offer.peerId === peerId && offer.rows.get(path);
+        if (!waiting) continue;
+        offer.rows.delete(path);
+        dropRow(waiting);
+    }
     card.dataset.path = path;
     card.dataset.peerId = peerId;
     ongoingTransfers.set(id, card);
@@ -100,18 +152,9 @@ EventsOn("transfer-complete", (payload) => {
 
 EventsOn("transfer-failed", (payload) => {
     const card = takeTransfer(payload.id);
-    if (card) endRow(card, payload, () => retrySend(card));
+    if (card) endRow(card, payload, () => offerFiles(payload.peerId, payload.peer, [card.dataset.path]));
     if (!payload.cancelled) showToast(`Couldn't send "${payload.file}"`, payload.reason, "error");
 });
-
-/** Offers a failed item again. What the other device still has is not resent. */
-async function retrySend(card) {
-    try {
-        await SendFileToPeer(card.dataset.peerId, [card.dataset.path]);
-    } catch (err) {
-        showToast("Couldn't try again", String(err?.message ?? err), "error");
-    }
-}
 
 EventsOn("wails:drop", (x, y, paths) => {
     console.log("DROP EVENT FIRED");
@@ -128,7 +171,10 @@ EventsOn("wails:drop", (x, y, paths) => {
 document.addEventListener("dragover", (event) => event.preventDefault());
 
 
-function showConnectionError(message) {
+let tryAgain = null;
+
+function showConnectionError(message, onTryAgain) {
+    tryAgain = onTryAgain;
     connectionErrorMsg.textContent = message;
     openModal(ERROR_MODAL_ID, {focus: "#retry-send"});
 }
@@ -140,10 +186,9 @@ function dismissConnectionError() {
 closeErrorBtn.addEventListener('click', dismissConnectionError);
 onModalDismiss(ERROR_MODAL_ID, dismissConnectionError);
 
-// The selection is kept when sending fails, so "Try again" just resends it.
 document.getElementById('retry-send').addEventListener('click', () => {
     dismissConnectionError();
-    sendFileButton.click();
+    tryAgain?.();
 });
 
 
@@ -245,7 +290,13 @@ if (clearFileBtn) {
     });
 }
 
-clearSelection.addEventListener(("click"), clearReceiverSelection);
+clearSelection.addEventListener("click", () => {
+    // This ends the connection, which also takes back unanswered offers.
+    for (const offer of waitingOffers) {
+        if (offer.peerId === receiverSelect.value) offer.withdrawn = true;
+    }
+    clearReceiverSelection();
+});
 
 export function clearReceiverSelection() {
     if(receiverSelect.value.length > 0) {

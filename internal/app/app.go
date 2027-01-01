@@ -262,8 +262,16 @@ func connectError(err error, peer discovery.Peer) error {
 	}
 }
 
-// SendFileToPeer offers files to a peer. Errors are written for the user.
-func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
+// How an offer was answered. The frontend knows these values.
+const (
+	offerAccepted   = "accepted"
+	offerDeclined   = "declined"
+	offerUnanswered = "unanswered"
+)
+
+// SendFileToPeer offers files to a peer and waits for the answer, which it
+// returns. Errors are written for the user.
+func (a *App) SendFileToPeer(peerId string, filePaths []string) (string, error) {
 	slog.Debug("send requested", "peerId", peerId, "items", len(filePaths))
 
 	selectedPeerSession, ok := a.getSession(peerId)
@@ -271,14 +279,14 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 		peerInfo, known := a.discovery.GetPeerById(peerId)
 		if !known {
-			return userErrorf("This device is no longer on the network.")
+			return "", userErrorf("This device is no longer on the network.")
 		}
 
 		slog.Debug("connecting", "peer", peerInfo.Name)
 
 		self := a.discovery.Self()
 		if peerInfo.Version != self.Version {
-			return updateNeeded(peerInfo, self.Version)
+			return "", updateNeeded(peerInfo, self.Version)
 		}
 		dialer := &transport.Dialer{Identity: a.identity}
 
@@ -286,7 +294,7 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 		if err != nil {
 			slog.Warn("cannot connect", "peer", peerInfo.Name, "err", err)
-			return connectError(err, peerInfo)
+			return "", connectError(err, peerInfo)
 		}
 		a.noteName(conn.PeerInfo())
 		config := transport2.DefaultConfig()
@@ -299,12 +307,10 @@ func (a *App) SendFileToPeer(peerId string, filePaths []string) error {
 
 	transferId := uuid.NewString()
 
-	err := a.transferFileToPeer(selectedPeerSession, filePaths, transferId)
-
-	return err
+	return a.transferFileToPeer(selectedPeerSession, filePaths, transferId)
 }
 
-func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []string, transferId string) error {
+func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []string, transferId string) (string, error) {
 
 	peerId := peerSession.GetPeerInfo().ID
 	err := peerSession.SendToPeer(transferId, filePaths)
@@ -312,7 +318,10 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 		slog.Info("no answer to the offer", "peerId", peerId, "transferId", transferId)
 		a.notify(uuid.NewString(), "No answer from "+displayName(peerSession.GetPeerInfo()), "Nobody accepted the files.")
 		a.emit("transfer-unanswered", map[string]string{"peerId": peerId, "transferId": transferId})
-		return nil
+		return offerUnanswered, nil
+	}
+	if errors.Is(err, session.ErrDeclined) {
+		return offerDeclined, nil
 	}
 
 	if err != nil {
@@ -320,10 +329,10 @@ func (a *App) transferFileToPeer(peerSession *session.PeerSession, filePaths []s
 		a.removeSession(peerId, peerSession)
 
 		slog.Warn("cannot offer files", "peerId", peerId, "err", err)
-		return userErrorf("The connection to %s was lost before the transfer started.", displayName(peerSession.GetPeerInfo()))
+		return "", userErrorf("The connection to %s was lost before the transfer started.", displayName(peerSession.GetPeerInfo()))
 	}
 
-	return nil
+	return offerAccepted, nil
 }
 
 func (a *App) PickFiles() ([]string, error) {

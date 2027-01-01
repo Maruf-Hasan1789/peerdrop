@@ -153,7 +153,13 @@ func TestSendingAndReceivingUpdatesTheFrontend(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
 	sent := make(chan error, 1)
-	go func() { sent <- sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() {
+		answer, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src})
+		if err == nil && answer != offerAccepted {
+			err = fmt.Errorf("answer %q", answer)
+		}
+		sent <- err
+	}()
 
 	// The receiver is asked first, and sees who is asking.
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
@@ -191,7 +197,7 @@ func TestFilesAreTakenWithoutAskingWhenAskingIsOff(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
+	if _, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	receiverUI.wait(t, "file-received")
@@ -215,7 +221,7 @@ func TestLowDiskSpaceAlwaysAsks(t *testing.T) {
 		connectApps(t, sender, receiver)
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		os.WriteFile(src, []byte("hello"), 0644)
-		go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+		go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 		data := receiverUI.wait(t, test.want)
 		if req, asked := data.(discovery.SenderInfo); asked && req.FreeSpace != test.free {
 			t.Errorf("the request says %d bytes are free, want %d", req.FreeSpace, test.free)
@@ -231,7 +237,7 @@ func TestDecliningTellsTheSender(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
 		Mode: pb.PermissionMode_PERMISSION_MODE_NONE,
@@ -249,7 +255,7 @@ func TestUnansweredRequestIsDeclined(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	if err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
+	if _, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src}); err != nil {
 		t.Fatal(err)
 	}
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
@@ -274,7 +280,7 @@ func TestRequestClosesWhenTheSenderLeaves(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	receiverUI.wait(t, "permission-request")
 	_ = s.Close()
 	wantFields(t, "permission-expired", receiverUI.wait(t, "permission-expired"), map[string]string{"reason": "disconnected"})
@@ -288,7 +294,7 @@ func TestFailuresReachBothUsersWithAReason(t *testing.T) {
 
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(src, []byte("hello"), 0644)
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{src}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	os.Remove(src)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
@@ -304,7 +310,7 @@ func begin(t *testing.T, sender, receiver *App, senderUI, receiverUI *uiLog, pat
 	t.Helper()
 	receiverUI.reset()
 	senderUI.reset()
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
 		Mode: pb.PermissionMode_PERMISSION_MODE_ALL,
@@ -368,7 +374,7 @@ func TestReconnectingResumesAndExitCleansUp(t *testing.T) {
 	connectAppsVia(t, sender, receiver, slow) // replaces the first one
 	receiverUI.wait(t, "receiving-failed")
 	receiverUI.reset()
-	go func() { _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
+	go func() { _, _ = sender.SendFileToPeer(receiver.identity.ID(), []string{path}) }()
 	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
 	if got := req.Files[0].Received; got <= 0 || got >= 40<<20 {
 		t.Errorf("the request says %d bytes are here already", got)
@@ -395,5 +401,36 @@ func TestConnectErrorsAreExplained(t *testing.T) {
 		if got := connectError(err, eren).Error(); !strings.Contains(got, want) || !strings.Contains(got, "Eren") {
 			t.Errorf("%v is explained as %q", err, got)
 		}
+	}
+}
+
+func TestSenderLearnsThatAnOfferWasDeclined(t *testing.T) {
+	useTempConfig(t)
+	sender, _ := newTestApp(t, "sender", true)
+	receiver, receiverUI := newTestApp(t, "receiver", true)
+	connectApps(t, sender, receiver)
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(src, []byte("hello"), 0644)
+
+	type result struct {
+		answer string
+		err    error
+	}
+	sent := make(chan result, 1)
+	go func() {
+		answer, err := sender.SendFileToPeer(receiver.identity.ID(), []string{src})
+		sent <- result{answer, err}
+	}()
+	req := receiverUI.wait(t, "permission-request").(discovery.SenderInfo)
+	select {
+	case r := <-sent:
+		t.Fatalf("returned %+v before the answer", r)
+	default:
+	}
+	receiver.ReceiveFilePermission(req.ID, req.TransferId, FileReceivePermissionResponse{
+		Mode: pb.PermissionMode_PERMISSION_MODE_NONE,
+	})
+	if r := <-sent; r.err != nil || r.answer != offerDeclined {
+		t.Errorf("got %+v, want %q", r, offerDeclined)
 	}
 }
