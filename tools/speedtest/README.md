@@ -3,6 +3,8 @@
 Sends the same files with both apps between two computers, and compares the times.
 It runs by itself once it is started. It works on macOS and Linux.
 
+**[Results](RESULTS.md)**
+
 ## Run it
 
 Both computers need Go, this repository, and the same version of the official LocalSend CLI:
@@ -49,8 +51,9 @@ temporary folder that is removed at the end.
 
 ## What to know about the result
 
-- Both apps run without their window. PeerDrop uses the code of the app, and LocalSend its
-  official command line version. The apps themselves can be a little slower.
+- Both run without a window. PeerDrop uses the transfer code of the app.
+- **LocalSend is its official command line tool, not the app.** The tool sends one file at a
+  time, and the app two, so the app is probably faster with many small files.
 - Both encrypt, with their default settings. They do not do the same work, though:
   PeerDrop compares every file with its SHA-256 hash and flushes it to the disk before it
   reports the end. The LocalSend CLI does neither, so "Until on disk" is the fairer number.
