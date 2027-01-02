@@ -32,20 +32,20 @@ const localSendQuestion = "(P = accept and pair)"
 
 // scan looks for the next thing of interest in the output of the receiving
 // CLI, and returns what is left to read after it.
-func scan(text string) (question, done bool, err error, rest string) {
+func scan(text string) (question, done bool, rest string, err error) {
 	if i := strings.Index(text, localSendQuestion); i >= 0 {
-		return true, false, nil, text[i+len(localSendQuestion):]
+		return true, false, text[i+len(localSendQuestion):], nil
 	}
 	if m := localSendDone.FindStringSubmatchIndex(text); m != nil {
 		if extra := text[m[2]:m[3]]; strings.Contains(extra, "failed") {
 			err = errors.New("LocalSend could not save every file")
 		}
-		return false, true, err, text[m[1]:]
+		return false, true, text[m[1]:], err
 	}
 	if m := localSendFailed.FindStringSubmatchIndex(text); m != nil {
-		return false, true, errors.New("LocalSend: " + text[m[2]:m[3]]), text[m[1]:]
+		return false, true, text[m[1]:], errors.New("LocalSend: " + text[m[2]:m[3]])
 	}
-	return false, false, nil, text
+	return false, false, text, nil
 }
 
 func localSendVersion(cli string) (string, error) {
@@ -81,7 +81,7 @@ func serveLocalSend(ctx context.Context, cli, dir, settings string, done func(er
 			n, err := terminal.Read(buf)
 			text = escapes.ReplaceAllString(text+string(buf[:n]), "")
 			for {
-				question, finished, failure, rest := scan(text)
+				question, finished, rest, failure := scan(text)
 				if question {
 					_, _ = terminal.Write([]byte("p"))
 				}
