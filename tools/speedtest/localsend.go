@@ -16,8 +16,8 @@ import (
 	"github.com/creack/pty"
 )
 
-// This drives the official LocalSend CLI, which shares its transfer code with
-// the LocalSend app. It gets its own settings folder, so the user's devices
+// This drives the official LocalSend CLI. It shares its core with the LocalSend
+// app, but sends one file at a time, and the app two. It gets its own settings folder, so the user's devices
 // and settings stay as they are.
 
 var (

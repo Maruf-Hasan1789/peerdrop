@@ -1,0 +1,31 @@
+test,round,app,seconds,seconds_until_on_disk,bytes
+One file of 1024 MB,1,Network,119.9566,,1073741824
+One file of 1024 MB,1,PeerDrop,129.9166,129.9252,1073741824
+One file of 1024 MB,1,LocalSend,142.1383,142.1481,1073741824
+One file of 1024 MB,2,Network,109.0525,,1073741824
+One file of 1024 MB,2,LocalSend,103.5822,103.5913,1073741824
+One file of 1024 MB,2,PeerDrop,110.6639,110.6722,1073741824
+One file of 1024 MB,3,Network,121.4857,,1073741824
+One file of 1024 MB,3,PeerDrop,112.5540,112.5628,1073741824
+One file of 1024 MB,3,LocalSend,105.2296,105.2416,1073741824
+One file of 1024 MB,4,Network,117.7804,,1073741824
+One file of 1024 MB,4,LocalSend,123.3371,123.3479,1073741824
+One file of 1024 MB,4,PeerDrop,112.5146,112.5232,1073741824
+One file of 1024 MB,5,Network,120.9290,,1073741824
+One file of 1024 MB,5,PeerDrop,130.8351,130.8450,1073741824
+One file of 1024 MB,5,LocalSend,110.8325,110.8410,1073741824
+Folder with 1000 files of 4 KB,1,Network,0.5864,,4096000
+Folder with 1000 files of 4 KB,1,PeerDrop,0.8517,0.8604,4096000
+Folder with 1000 files of 4 KB,1,LocalSend,5.0001,5.0078,4096000
+Folder with 1000 files of 4 KB,2,Network,0.4090,,4096000
+Folder with 1000 files of 4 KB,2,LocalSend,4.7292,4.7392,4096000
+Folder with 1000 files of 4 KB,2,PeerDrop,0.8287,0.8377,4096000
+Folder with 1000 files of 4 KB,3,Network,0.4252,,4096000
+Folder with 1000 files of 4 KB,3,PeerDrop,0.9287,0.9378,4096000
+Folder with 1000 files of 4 KB,3,LocalSend,4.8636,4.8734,4096000
+Folder with 1000 files of 4 KB,4,Network,0.4305,,4096000
+Folder with 1000 files of 4 KB,4,LocalSend,5.3070,5.3163,4096000
+Folder with 1000 files of 4 KB,4,PeerDrop,0.8266,0.8355,4096000
+Folder with 1000 files of 4 KB,5,Network,0.4050,,4096000
+Folder with 1000 files of 4 KB,5,PeerDrop,0.8136,0.8227,4096000
+Folder with 1000 files of 4 KB,5,LocalSend,5.8948,5.9049,4096000
