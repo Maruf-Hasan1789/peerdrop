@@ -12,20 +12,13 @@ No cloud. No servers. Just direct LAN transfers using **mDNS** for peer discover
 
 ## 📸 Screenshots
 
-Here’s a quick look at PeerDrop in action:
+[![Sending a file, with progress, speed and time left](./assets/screenshots/sending.png)](./assets/screenshots/sending.png)
 
-<!-- Show only two thumbnails -->
-[![Screenshot 1](./assets/screenshots/1.png)](./assets/screenshots/1.png)
-[![Screenshot 2](./assets/screenshots/2.png)](./assets/screenshots/2.png)
-[![Screenshot 2](./assets/screenshots/7.png)](./assets/screenshots/7.png)
+| Nearby devices | Ready to send | Settings |
+|---|---|---|
+| [![The main window with a nearby device](./assets/screenshots/start.png)](./assets/screenshots/start.png) | [![A file ready to send](./assets/screenshots/ready.png)](./assets/screenshots/ready.png) | [![Settings for the theme, display name and receiving](./assets/screenshots/settings.png)](./assets/screenshots/settings.png) |
 
-<!-- Optional: hidden links for the rest -->
-[Screenshot 3](./assets/screenshots/3.png)  
-[Screenshot 4](./assets/screenshots/4.png)  
-[Screenshot 5](./assets/screenshots/5.png)  
-[Screenshot 6](./assets/screenshots/6.png)  
-[Screenshot 8](./assets/screenshots/8.png)  
-[Screenshot 9](./assets/screenshots/9.png)
+---
 
 ## 🚀 Why PeerDrop?
 
