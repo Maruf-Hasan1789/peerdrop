@@ -74,6 +74,9 @@ computer, with encryption. It shows how fast PeerDrop itself can go, without the
 network. Run it before and after a change that could affect speed, on the same
 computer and with other programs closed. It needs about 1 GB of free space.
 
+To compare PeerDrop with LocalSend between two computers, see
+[`tools/speedtest`](../tools/speedtest/README.md).
+
 ---
 
 
