@@ -11,7 +11,7 @@ import (
 )
 
 func TestReadingLocalSend(t *testing.T) {
-	question, done, err, rest := scan("R Mac\r\n  Files (1, 5 MB):\r\n  Accept? Y/N/P (P = accept and pair)\r\nnext")
+	question, done, rest, err := scan("R Mac\r\n  Files (1, 5 MB):\r\n  Accept? Y/N/P (P = accept and pair)\r\nnext")
 	if !question || done || err != nil || rest != "\r\nnext" {
 		t.Errorf("question: %v %v %v %q", question, done, err, rest)
 	}
@@ -21,7 +21,7 @@ func TestReadingLocalSend(t *testing.T) {
 		"R Mac: Received 999 files (4 MB, took 1s), 1 failed\r\n": false,
 		"R Mac: Cancelled by sender (3 of 9 files received)\r\n":  false,
 	} {
-		if _, done, err, _ := scan(text); !done || (err == nil) != ok {
+		if _, done, _, err := scan(text); !done || (err == nil) != ok {
 			t.Errorf("%q: done %v, %v", text, done, err)
 		}
 	}
